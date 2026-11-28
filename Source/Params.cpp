@@ -1,0 +1,92 @@
+#include "Params.h"
+
+namespace stmaster
+{
+
+using namespace st::params;
+
+juce::StringArray getOversamplingNames() { return { "Off", "2x", "4x", "8x", "16x", "32x", "64x" }; }
+juce::StringArray getDitherNames()       { return { "Off", "16", "18", "20", "22", "24" }; }
+juce::StringArray getNoiseShapingNames() { return { "None", "Basic", "Optimized", "Weighted" }; }
+
+int ditherBits (int choice) noexcept
+{
+    static constexpr int bits[] = { 0, 16, 18, 20, 22, 24 };
+    return bits[juce::jlimit (0, 5, choice)];
+}
+
+juce::StringArray getGlobalLockParameters()
+{
+    return { ids::threshold, ids::inputGain, ids::output, ids::unityGain, ids::delta, ids::bypass, ids::oversampling,
+             ids::truePeak, ids::dcFilter, ids::dither, ids::noiseShaping };
+}
+
+juce::StringArray getSessionParameters() { return { ids::external }; }
+
+namespace
+{
+    /** dB with two decimals. Typing a positive number into a "pull down" control (threshold, ceiling) means its negative:
+        "4" = -4.00 dB. */
+    juce::AudioParameterFloatAttributes pullDownDb()
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float v, int) { return formatDb (v, 2, false, false); })
+            .withValueFromStringFunction ([] (const juce::String& s)
+            {
+                const auto t = s.trim();
+                const float v = parseDb (t);
+                return t.startsWithChar ('+') ? v : -std::abs (v);
+            })
+            .withLabel ("dB");
+    }
+
+    juce::AudioParameterFloatAttributes fineMs (int decimals)
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([decimals] (float v, int) { return juce::String (v, decimals); })
+            .withValueFromStringFunction ([] (const juce::String& s) { return s.retainCharacters (".0123456789").getFloatValue(); })
+            .withLabel ("ms");
+    }
+
+    juce::AudioParameterFloatAttributes percent1()
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v)) + "%"; })
+            .withValueFromStringFunction ([] (const juce::String& s) { return s.retainCharacters ("-.0123456789").getFloatValue(); })
+            .withLabel ("%");
+    }
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    {
+        auto g = std::make_unique<juce::AudioProcessorParameterGroup> ("dynamics", "Dynamics", " | ");
+        g->addChild (makeFloat (ids::threshold, "Threshold", linear (limits::thresholdMin, limits::thresholdMax, 0.01f), 0.0f, pullDownDb()));
+        g->addChild (makeFloat (ids::balance, "Balance", linear (0.0f, 100.0f, 0.1f), 50.0f, percent1()));
+        g->addChild (makeFloat (ids::smooth, "Smooth", logarithmic (limits::smoothMin, limits::smoothMax), limits::smoothMin, fineMs (3)));
+        g->addChild (makeFloat (ids::release, "Release", logarithmic (limits::releaseMin, limits::releaseMax), 0.16f, fineMs (2)));
+        g->addChild (makeFloat (ids::transientLink, "Transients Link", linear (0.0f, 100.0f, 0.1f), 0.0f, percent1()));
+        g->addChild (makeFloat (ids::sustainLink, "Sustain Link", linear (0.0f, 100.0f, 0.1f), 0.0f, percent1()));
+        g->addChild (makeBool (ids::linkLock, "Link Chain", true));
+        layout.add (std::move (g));
+    }
+    {
+        auto g = std::make_unique<juce::AudioProcessorParameterGroup> ("output", "Output", " | ");
+        g->addChild (makeFloat (ids::inputGain, "Input Gain", linear (-24.0f, 24.0f, 0.01f), 0.0f, dbAttributes()));
+        g->addChild (makeFloat (ids::output, "Out", linear (limits::outputMin, limits::outputMax, 0.01f), 0.0f, pullDownDb()));
+        g->addChild (makeBool (ids::unityGain, "1:1 (Unity Gain)", false));
+        g->addChild (makeBool (ids::delta, "Delta", false));
+        g->addChild (makeChoice (ids::oversampling, "Oversampling", getOversamplingNames(), 0));
+        g->addChild (makeBool (ids::truePeak, "True Peak", false));
+        g->addChild (makeBool (ids::dcFilter, "DC Filter", false));
+        g->addChild (makeChoice (ids::dither, "Dither", getDitherNames(), 0));
+        g->addChild (makeChoice (ids::noiseShaping, "Noise Shaping", getNoiseShapingNames(), 0));
+        g->addChild (makeBool (ids::external, "External Side Chain", false));
+        g->addChild (makeBool (ids::bypass, "Bypass", false));
+        layout.add (std::move (g));
+    }
+    return layout;
+}
+
+} // namespace stmaster

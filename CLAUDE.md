@@ -1,0 +1,38 @@
+# ST Master — guide for agents
+
+ST Master is the mastering clipper / limiter of the ST family: one dynamics mode, a clip-to-limit blend set with one
+Balance control, plus the output stage a master needs (ceiling, true peak, oversampling to 64x, dither, loudness
+metering and a streaming Loudness Penalty preview). Built on the shared module in `../st-shell`
+(https://github.com/davidstokarski/st-shell). Read the shell docs first:
+
+- `../st-shell/CLAUDE.md`: non-negotiables (design, real-time safety, native menus, verification)
+- `../st-shell/docs/DESIGN.md`, `../st-shell/docs/ARCHITECTURE.md`, `../st-shell/docs/EXAMPLES.md`
+- `../st-sat` is the reference plugin; `../st-comp` has the closest display (level history + threshold line).
+
+Plugin-specific notes:
+
+- North star: the whole-window scrolling waveform workflow of modern mastering clippers (input dark above the
+  threshold, gain reduction hanging from the top with labelled dips, threshold readout + Delta on the left, meters and
+  loudness on the right, global keys in the footer), in the ST look. Graphite with a violet cast, violet accent, red /
+  orange gain reduction, gold threshold (`Source/ui/Style.cpp::applyTheme`). No third-party names, presets or artwork.
+- Parameters: `Source/Params.*` (IDs are permanent, never rename them). `getGlobalLockParameters()` is what presets
+  leave alone while Global Lock is on (a uiState property, saved with the session); `getSessionParameters()` (EXT)
+  never comes from presets or A/B.
+- DSP (`Source/dsp/`): `HybridPlus` is the dynamics core (limiter -> clipper -> Smooth window; see its header for the
+  Balance mapping), `Output` holds the `CeilingGuard` (sample / true peak, constant latency) and `Dither`, `Loudness`
+  the BS.1770 / Tech 3342 meter and the streaming services, `Engine` the whole path (input gain -> DC -> oversample ->
+  HybridPlus -> downsample -> make-up / Out -> guard -> Delta -> dither -> bypass -> preview gain) plus the
+  `st::LevelHistory` the display reads. Oversampling changes re-prepare on the message thread
+  (`StMasterProcessor::applyPendingChanges`); everything else is allocation-free.
+- The core's behaviour was fitted to measurements of a commercial clip-to-limit mode (THD per frequency and Balance,
+  burst attack / release, loudness and crest on music). Keep the tests in `testBalanceShape` passing when you tune it,
+  and re-measure (`--render`, below) rather than guessing.
+- UI: `Source/ui/Display.*` (waveform, threshold, Delta), `Source/ui/Meters.*` (IN / GR / OUT + loudness panel),
+  `Source/ui/Panels.*` (knob tray, chain, footer, Dither and Loudness Penalty popovers), `Source/PluginEditor.*`.
+- Verify: `StMasterPluginTests` (ceiling at every balance / smooth / oversampling, true peak, latency per oversampling,
+  bypass / Delta nulls, 1:1, balance shape, links, dither, loudness against EBU cases, stress, state, Global Lock, CPU),
+  `StMasterPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stms StAu`.
+  `StMasterPluginTests --render in.wav out.wav threshold=-6 balance=50 ...` renders a file latency-compensated for
+  measurements.
+- Release: `scripts/release.sh`.
+- Anything reusable belongs in st-shell, not here.

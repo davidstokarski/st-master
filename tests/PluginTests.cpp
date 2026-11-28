@@ -1,0 +1,604 @@
+// ST Master whole-plugin tests: the ceiling at every setting, true peak, latency, Delta / bypass nulls, 1:1, stereo
+// links, oversampling, dither, loudness (BS.1770 / EBU Tech 3342), processor stress, state, presets, and editor
+// snapshots (--snapshot <dir>). --render <in.wav> <out.wav> [id=value ...] renders a file (latency compensated), for
+// comparing measurements with other processors.
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+using namespace stmaster;
+
+namespace
+{
+int failures = 0;
+void check (bool ok, const juce::String& what)
+{
+    if (! ok) { ++failures; std::cout << "FAIL: " << what << "\n"; }
+}
+
+void setParam (StMasterProcessor& p, const juce::String& id, float plain)
+{
+    auto& prm = p.param (id);
+    prm.setValueNotifyingHost (prm.convertTo0to1 (plain));
+}
+
+std::unique_ptr<StMasterProcessor> makeProcessor (double sr = 48000.0, int block = 512, int channels = 2)
+{
+    auto p = std::make_unique<StMasterProcessor>();
+    p->setPlayConfigDetails (channels, channels, sr, block);
+    p->prepareToPlay (sr, block);
+    return p;
+}
+
+/** Runs a whole buffer through the processor in blocks; returns the output (same length, not latency compensated). */
+juce::AudioBuffer<float> run (StMasterProcessor& p, const juce::AudioBuffer<float>& in, int block = 512)
+{
+    juce::AudioBuffer<float> out (in.getNumChannels(), in.getNumSamples());
+    juce::AudioBuffer<float> buf (in.getNumChannels(), block);
+    juce::MidiBuffer midi;
+    for (int pos = 0; pos < in.getNumSamples(); pos += block)
+    {
+        const int n = juce::jmin (block, in.getNumSamples() - pos);
+        buf.setSize (in.getNumChannels(), n, false, false, true);
+        for (int c = 0; c < in.getNumChannels(); ++c) buf.copyFrom (c, 0, in, c, pos, n);
+        p.processBlock (buf, midi);
+        for (int c = 0; c < in.getNumChannels(); ++c) out.copyFrom (c, pos, buf, c, 0, n);
+    }
+    return out;
+}
+
+/** Music-like test signal: kick, snare, a panned hat, bass and a pad (seeded, deterministic). */
+juce::AudioBuffer<float> music (double sr, double seconds, float gain = 1.0f)
+{
+    const int n = (int) (sr * seconds);
+    juce::AudioBuffer<float> x (2, n);
+    x.clear();
+    juce::Random rng (7);
+    const double beat = 0.5;
+    for (int k = 0; k * beat < seconds; ++k)
+    {
+        const int s = (int) (k * beat * sr);
+        const int m = juce::jmin (n - s, (int) (0.4 * sr));
+        for (int i = 0; i < m; ++i)
+        {
+            const double t = i / sr;
+            float v;
+            if (k % 2 == 0)
+            {
+                static thread_local double ph = 0.0;
+                if (i == 0) ph = 0.0;
+                ph += juce::MathConstants<double>::twoPi * (50.0 + 120.0 * std::exp (-t * 30.0)) / sr;
+                v = (float) (0.9 * std::sin (ph) * std::exp (-t * 8.0));
+            }
+            else
+                v = (float) ((rng.nextFloat() * 2.0f - 1.0f) * 0.6 * std::exp (-t * 25.0) + 0.5 * std::sin (juce::MathConstants<double>::twoPi * 190.0 * t) * std::exp (-t * 20.0));
+            x.addSample (0, s + i, v);
+            x.addSample (1, s + i, v);
+        }
+        const int h = (int) ((k + 0.5) * beat * sr);
+        for (int i = 0; i < (int) (0.05 * sr) && h + i < n; ++i)
+            x.addSample (1, h + i, (float) (0.35 * (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-(i / sr) * 80.0)));
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = i / sr;
+        const double bass = 0.35 * std::sin (juce::MathConstants<double>::twoPi * 55.0 * t) * (0.7 + 0.3 * std::sin (juce::MathConstants<double>::twoPi * 0.5 * t));
+        const double pad = 0.12 * (std::sin (juce::MathConstants<double>::twoPi * 220.0 * t) + std::sin (juce::MathConstants<double>::twoPi * 277.0 * t)
+                                   + std::sin (juce::MathConstants<double>::twoPi * 330.0 * t));
+        x.addSample (0, i, (float) (bass + pad));
+        x.addSample (1, i, (float) (bass + 0.8 * pad));
+    }
+    x.applyGain (gain * 0.8f / x.getMagnitude (0, n));
+    return x;
+}
+
+float peakDb (const juce::AudioBuffer<float>& b, int from = 0, int to = -1)
+{
+    if (to < 0) to = b.getNumSamples();
+    float m = 0.0f;
+    for (int c = 0; c < b.getNumChannels(); ++c) m = juce::jmax (m, b.getMagnitude (c, from, to - from));
+    return juce::Decibels::gainToDecibels (m, -200.0f);
+}
+
+/** True peak (4x interpolation) of a buffer. */
+float truePeakDb (const juce::AudioBuffer<float>& b, int from = 0)
+{
+    float m = 0.0f;
+    for (int c = 0; c < b.getNumChannels(); ++c)
+    {
+        dsp::TruePeakDetector d;
+        for (int i = from; i < b.getNumSamples(); ++i) m = juce::jmax (m, d.push (b.getSample (c, i)));
+    }
+    return juce::Decibels::gainToDecibels (m, -200.0f);
+}
+
+bool allFinite (const juce::AudioBuffer<float>& b)
+{
+    for (int c = 0; c < b.getNumChannels(); ++c)
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            if (! std::isfinite (b.getSample (c, i))) return false;
+    return true;
+}
+} // namespace
+
+//==============================================================================
+static void testCeiling()
+{
+    std::cout << "Ceiling: sample peaks never exceed Out (every balance / smooth / release / oversampling)\n";
+    const auto in = music (48000.0, 4.0, 1.6f);   // ~ +4 dBFS peaks
+    for (int os : { 0, 1, 3 })
+        for (float bal : { 0.0f, 25.0f, 40.0f, 50.0f, 75.0f, 100.0f })
+            for (float smooth : { 0.083f, 1.0f, 3.0f })
+            {
+                auto p = makeProcessor();
+                setParam (*p, ids::oversampling, (float) os);
+                p->applyPendingChanges();
+                setParam (*p, ids::threshold, -8.0f);
+                setParam (*p, ids::output, -1.0f);
+                setParam (*p, ids::balance, bal);
+                setParam (*p, ids::smooth, smooth);
+                setParam (*p, ids::release, bal < 50.0f ? 0.4f : 0.1f);
+                const auto out = run (*p, in);
+                const float pk = peakDb (out, 48000);
+                check (allFinite (out), "finite output");
+                check (pk <= -1.0f + 0.001f, "os " + juce::String (os) + " balance " + juce::String (bal) + " smooth " + juce::String (smooth)
+                                             + ": peak " + juce::String (pk, 3) + " dB over the -1 dB ceiling");
+                check (pk > -1.6f, "loud enough (peak " + juce::String (pk, 2) + ")");
+            }
+}
+
+static void testTruePeak()
+{
+    std::cout << "True Peak: inter-sample peaks held at the ceiling\n";
+    const auto in = music (48000.0, 4.0, 1.6f);
+    for (float bal : { 0.0f, 50.0f, 100.0f })
+        for (int os : { 0, 2 })
+        {
+            auto p = makeProcessor();
+            setParam (*p, ids::oversampling, (float) os);
+            p->applyPendingChanges();
+            setParam (*p, ids::threshold, -8.0f);
+            setParam (*p, ids::output, -1.0f);
+            setParam (*p, ids::balance, bal);
+            setParam (*p, ids::truePeak, 1.0f);
+            const auto out = run (*p, in);
+            const float tp = truePeakDb (out, 48000);
+            check (tp <= -1.0f + 0.05f, "balance " + juce::String (bal) + " os " + juce::String (os) + ": true peak " + juce::String (tp, 3) + " dBTP");
+        }
+    // without True Peak a hard clip at 0 dBFS makes inter-sample overs; with it, none
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -8.0f);
+        setParam (*p, ids::balance, 100.0f);
+        const auto out = run (*p, in);
+        std::cout << "  (no TP: sample peak " << peakDb (out, 48000) << ", true peak " << truePeakDb (out, 48000) << ")\n";
+    }
+}
+
+static void testLatencyAndNulls()
+{
+    std::cout << "Latency, bypass and Delta\n";
+    for (int os : { 0, 1, 2, 3, 4, 5, 6 })
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::oversampling, (float) os);
+        p->applyPendingChanges();
+        const int lat = p->getLatencySamples();
+        // an impulse well below the threshold comes out exactly `latency` samples later
+        juce::AudioBuffer<float> in (2, 16384);
+        in.clear();
+        in.setSample (0, 1000, 0.25f);
+        in.setSample (1, 1000, 0.25f);
+        const auto out = run (*p, in, 333);
+        int peakAt = 0;
+        float best = 0.0f;
+        for (int i = 0; i < out.getNumSamples(); ++i)
+            if (std::abs (out.getSample (0, i)) > best) { best = std::abs (out.getSample (0, i)); peakAt = i; }
+        check (peakAt == 1000 + lat, "os " + juce::String (os) + ": impulse at " + juce::String (peakAt - 1000) + " vs latency " + juce::String (lat));
+        std::cout << "  " << getOversamplingNames()[os] << " latency " << lat << " samples (" << juce::String (lat / 48.0, 2) << " ms)\n";
+    }
+
+    const auto in = music (48000.0, 3.0, 1.4f);
+    // bypass = the dry signal, latency aligned
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -9.0f);
+        setParam (*p, ids::bypass, 1.0f);
+        const int lat = p->getLatencySamples();
+        const auto out = run (*p, in);
+        float err = 0.0f;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 24000; i < in.getNumSamples(); ++i)
+                err = juce::jmax (err, std::abs (out.getSample (c, i) - in.getSample (c, i - lat)));
+        check (err < 1.0e-5f, "bypass nulls with the delayed input (" + juce::String (err) + ")");
+    }
+    // Delta + wet (with 1:1, so no make-up) = dry
+    {
+        auto wet = makeProcessor(), del = makeProcessor();
+        for (auto* p : { wet.get(), del.get() })
+        {
+            setParam (*p, ids::threshold, -9.0f);
+            setParam (*p, ids::unityGain, 1.0f);
+            setParam (*p, ids::balance, 60.0f);
+        }
+        setParam (*del, ids::delta, 1.0f);
+        const int lat = wet->getLatencySamples();
+        const auto a = run (*wet, in), b = run (*del, in);
+        float err = 0.0f;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 24000; i < in.getNumSamples(); ++i)
+                err = juce::jmax (err, std::abs (a.getSample (c, i) + b.getSample (c, i) - in.getSample (c, i - lat)));
+        check (err < 2.0e-3f, "wet + delta = dry (" + juce::String (err) + ")");
+        check (peakDb (b, 24000) > -40.0f, "delta carries what was removed");
+    }
+}
+
+static void testUnityAndGain()
+{
+    std::cout << "1:1, make-up, input gain\n";
+    // a quiet sine (below threshold): 1:1 off raises it by -threshold, 1:1 on leaves it
+    juce::AudioBuffer<float> in (2, 48000);
+    for (int i = 0; i < 48000; ++i) { const float v = 0.1f * std::sin (0.05f * (float) i); in.setSample (0, i, v); in.setSample (1, i, v); }
+    for (bool unity : { false, true })
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -6.0f);
+        setParam (*p, ids::unityGain, unity ? 1.0f : 0.0f);
+        const auto out = run (*p, in);
+        const float gain = peakDb (out, 24000) - peakDb (in);
+        check (std::abs (gain - (unity ? 0.0f : 6.0f)) < 0.05f, juce::String (unity ? "1:1" : "make-up") + " gain " + juce::String (gain, 3));
+    }
+    // 1:1 on: peaks land at threshold + out
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -6.0f);
+        setParam (*p, ids::output, -2.0f);
+        setParam (*p, ids::unityGain, 1.0f);
+        const auto out = run (*p, music (48000.0, 3.0, 1.5f));
+        const float pk = peakDb (out, 24000);
+        check (pk <= -8.0f + 0.001f && pk > -8.5f, "1:1 peaks at threshold + out (" + juce::String (pk, 3) + ")");
+    }
+}
+
+static void testBalanceShape()
+{
+    std::cout << "Balance: limiting below 25 %, high frequencies clipped first, pure clipping at 100 %\n";
+    auto thd = [] (float bal, double hz)
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -6.0f);
+        setParam (*p, ids::unityGain, 1.0f);
+        setParam (*p, ids::balance, bal);
+        juce::AudioBuffer<float> in (2, 48000);
+        for (int i = 0; i < 48000; ++i)
+        {
+            const float v = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / 48000.0);
+            in.setSample (0, i, v);
+            in.setSample (1, i, v);
+        }
+        const auto out = run (*p, in);
+        // distortion: residual after removing the best-fit sine at hz (over the settled second half)
+        double ss = 0, sc = 0, cc = 0, ys = 0, yc = 0, yy = 0;
+        for (int i = 24000; i < 48000; ++i)
+        {
+            const double s = std::sin (juce::MathConstants<double>::twoPi * hz * i / 48000.0), c = std::cos (juce::MathConstants<double>::twoPi * hz * i / 48000.0);
+            const double y = out.getSample (0, i);
+            ss += s * s; sc += s * c; cc += c * c; ys += y * s; yc += y * c; yy += y * y;
+        }
+        const double det = ss * cc - sc * sc;
+        const double a = (ys * cc - yc * sc) / det, b = (yc * ss - ys * sc) / det;
+        const double fund = a * ys + b * yc;
+        return 10.0 * std::log10 (juce::jmax (1.0e-20, (yy - fund) / fund));
+    };
+    for (double hz : { 100.0, 1000.0, 3000.0 })
+    {
+        const double t0 = thd (0.0f, hz), t25 = thd (25.0f, hz), t50 = thd (50.0f, hz), t100 = thd (100.0f, hz);
+        std::cout << "  " << hz << " Hz THD: 0% " << juce::String (t0, 1) << ", 25% " << juce::String (t25, 1) << ", 50% "
+                  << juce::String (t50, 1) << ", 100% " << juce::String (t100, 1) << " dB\n";
+        check (t100 > t50 && t50 >= t0 - 1.0, "more balance, more clipping at " + juce::String (hz));
+        check (std::abs (t25 - t0) < 1.0, "0..25 % is the same limiter at " + juce::String (hz));
+    }
+    check (thd (100.0f, 1000.0) > -20.0, "100 % clips");
+    check (thd (0.0f, 1000.0) < -60.0, "0 % limits cleanly at 1 kHz");
+    check (thd (50.0f, 300.0) < -45.0 && thd (50.0f, 3000.0) > -40.0, "50 %: clean low end, clipped highs");
+}
+
+static void testLinks()
+{
+    std::cout << "Stereo links\n";
+    // left gets a loud burst, right is quiet: with no link the right channel is untouched
+    juce::AudioBuffer<float> in (2, 48000);
+    for (int i = 0; i < 48000; ++i)
+    {
+        const float s = 0.2f * std::sin (0.03f * (float) i);
+        in.setSample (0, i, (i > 20000 && i < 22400) ? 4.0f * s : s);
+        in.setSample (1, i, s);
+    }
+    auto rightGr = [&] (float t, float s)
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -6.0f);
+        setParam (*p, ids::unityGain, 1.0f);
+        setParam (*p, ids::balance, 0.0f);
+        setParam (*p, ids::transientLink, t);
+        setParam (*p, ids::sustainLink, s);
+        const auto out = run (*p, in);
+        return peakDb (out, 20000, 26000) - 0.0f;   // compare with the input below
+    };
+    const float inR = juce::Decibels::gainToDecibels (in.getMagnitude (1, 20000, 6000));
+    const float none = rightGr (0.0f, 0.0f) - inR;
+    const float full = rightGr (100.0f, 100.0f) - inR;
+    juce::ignoreUnused (none);
+    // peakDb covers both channels; measure the right one directly
+    auto rightOnly = [&] (float t, float s)
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -6.0f);
+        setParam (*p, ids::unityGain, 1.0f);
+        setParam (*p, ids::balance, 0.0f);
+        setParam (*p, ids::transientLink, t);
+        setParam (*p, ids::sustainLink, s);
+        const auto out = run (*p, in);
+        const int lat = p->getLatencySamples();
+        float minRatio = 1.0f;
+        for (int i = 20000; i < 23000; ++i)
+            if (std::abs (in.getSample (1, i)) > 0.05f)
+                minRatio = juce::jmin (minRatio, std::abs (out.getSample (1, i + lat)) / std::abs (in.getSample (1, i)));
+        return juce::Decibels::gainToDecibels (minRatio);
+    };
+    const float r0 = rightOnly (0.0f, 0.0f), r100 = rightOnly (100.0f, 100.0f);
+    check (r0 > -0.05f, "unlinked: the quiet side is untouched (" + juce::String (r0, 2) + " dB)");
+    check (r100 < -3.5f, "linked: the quiet side follows (" + juce::String (r100, 2) + " dB)");
+    const float rT = rightOnly (100.0f, 0.0f), rS = rightOnly (0.0f, 100.0f);
+    check (rT < -0.5f && rS < -0.5f && rT > r100 - 0.01f && rS > r100 - 0.01f,
+           "each link moves part of it (transients " + juce::String (rT, 2) + ", sustain " + juce::String (rS, 2) + ")");
+    juce::ignoreUnused (full);
+}
+
+static void testDither()
+{
+    std::cout << "Dither\n";
+    // silence stays silent; quiet audio gets dither at the right level; never above the ceiling
+    juce::AudioBuffer<float> in (2, 96000);
+    in.clear();
+    for (int i = 0; i < 24000; ++i) { const float v = 0.001f * std::sin (0.01f * (float) i); in.setSample (0, i, v); in.setSample (1, i, v); }
+    for (int shaping = 0; shaping < 4; ++shaping)
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::dither, 1.0f);   // 16 bit
+        setParam (*p, ids::noiseShaping, (float) shaping);
+        const auto out = run (*p, in);
+        const int lat = p->getLatencySamples();
+        // quantised to the 16-bit grid
+        bool onGrid = true;
+        for (int i = 0; i < 20000; ++i)
+        {
+            const float q = out.getSample (0, i + lat) * 32768.0f;
+            onGrid &= std::abs (q - std::round (q)) < 1.0e-3f;
+        }
+        check (onGrid, "16-bit output is on the grid (shaping " + juce::String (shaping) + ")");
+        // silence after half a second of silence
+        float tail = 0.0f;
+        for (int i = 24000 + lat + 24500; i < 96000; ++i) tail = juce::jmax (tail, std::abs (out.getSample (0, i)));
+        check (tail == 0.0f, "dither stops in silence (shaping " + juce::String (shaping) + ")");
+    }
+    // ceiling with dither
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -6.0f);
+        setParam (*p, ids::output, -0.3f);
+        setParam (*p, ids::dither, 1.0f);
+        setParam (*p, ids::noiseShaping, 3.0f);
+        const auto out = run (*p, music (48000.0, 3.0, 1.5f));
+        check (peakDb (out, 24000) <= -0.3f + 0.0001f, "dither never exceeds the ceiling (" + juce::String (peakDb (out, 24000), 4) + ")");
+    }
+}
+
+static void testLoudness()
+{
+    std::cout << "Loudness (BS.1770-4 / EBU Tech 3342)\n";
+    // EBU Tech 3341 case: stereo 1 kHz sine at -23 dBFS -> -23.0 LUFS
+    auto sine = [] (double seconds, float db)
+    {
+        juce::AudioBuffer<float> b (2, (int) (48000 * seconds));
+        const float a = juce::Decibels::decibelsToGain (db);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float v = a * (float) std::sin (juce::MathConstants<double>::twoPi * 1000.0 * i / 48000.0);
+            b.setSample (0, i, v);
+            b.setSample (1, i, v);
+        }
+        return b;
+    };
+    {
+        dsp::LoudnessMeter m;
+        m.prepare (48000.0, 2);
+        const auto b = sine (20.0, -23.0f);
+        m.push (b.getArrayOfReadPointers(), 2, b.getNumSamples());
+        m.poll();
+        check (std::abs (m.getIntegrated() + 23.0f) < 0.1f, "1 kHz -23 dBFS -> " + juce::String (m.getIntegrated(), 2) + " LUFS");
+        check (std::abs (m.getShortTerm() + 23.0f) < 0.1f, "short-term " + juce::String (m.getShortTerm(), 2));
+        check (std::abs (m.getTruePeakDb() + 23.0f) < 0.2f, "true peak " + juce::String (m.getTruePeakDb(), 2));
+    }
+    // Tech 3342 case 1: 20 s at -20 dBFS then 20 s at -30 dBFS -> LRA 10 LU
+    {
+        dsp::LoudnessMeter m;
+        m.prepare (48000.0, 2);
+        const auto a = sine (20.0, -20.0f), b = sine (20.0, -30.0f);
+        m.push (a.getArrayOfReadPointers(), 2, a.getNumSamples());
+        m.poll();
+        m.push (b.getArrayOfReadPointers(), 2, b.getNumSamples());
+        m.poll();
+        check (std::abs (m.getRange() - 10.0f) < 1.0f, "LRA " + juce::String (m.getRange(), 2) + " LU (want 10)");
+    }
+    // reset clears
+    {
+        dsp::LoudnessMeter m;
+        m.prepare (48000.0, 2);
+        const auto a = sine (5.0, -20.0f);
+        m.push (a.getArrayOfReadPointers(), 2, a.getNumSamples());
+        m.poll();
+        m.reset();
+        m.poll();
+        check (m.getIntegrated() <= dsp::LoudnessMeter::silence, "reset clears the integrated loudness");
+    }
+    // penalties
+    {
+        const auto& sp = dsp::getStreamingServices()[0];   // Spotify, turns up
+        check (std::abs (dsp::penaltyFor (sp, -8.0f, -0.5f) + 6.0f) < 0.01f, "Spotify turns -8 LUFS down 6 dB");
+        check (std::abs (dsp::penaltyFor (sp, -18.0f, -4.0f) - 3.0f) < 0.01f, "Spotify turns a quiet track up only to -1 dBTP");
+        check (dsp::penaltyFor (dsp::getStreamingServices()[1], -20.0f, -6.0f) == 0.0f, "Apple never turns up");
+    }
+}
+
+static void testStress()
+{
+    std::cout << "Stress: odd blocks, mono, side chain, state, CPU\n";
+    const auto in = music (48000.0, 2.0, 1.5f);
+    for (int block : { 1, 7, 63, 64, 65, 333, 2048 })
+    {
+        auto p = makeProcessor (48000.0, block);
+        setParam (*p, ids::threshold, -6.0f);
+        setParam (*p, ids::oversampling, 2.0f);
+        p->applyPendingChanges();
+        const auto out = run (*p, in, block);
+        check (allFinite (out) && peakDb (out, 24000) <= 0.001f, "block " + juce::String (block));
+    }
+    // mono
+    {
+        auto p = std::make_unique<StMasterProcessor>();
+        p->setPlayConfigDetails (1, 1, 44100.0, 256);
+        p->prepareToPlay (44100.0, 256);
+        setParam (*p, ids::threshold, -6.0f);
+        juce::AudioBuffer<float> m (1, in.getNumSamples());
+        m.copyFrom (0, 0, in, 0, 0, in.getNumSamples());
+        const auto out = run (*p, m, 256);
+        check (allFinite (out) && peakDb (out, 22050) <= 0.001f, "mono at 44.1 kHz");
+    }
+    // external side chain (engine level): a silent key leaves the main signal alone, a loud key ducks it
+    for (bool loudKey : { false, true })
+    {
+        dsp::Engine e;
+        dsp::EngineSettings es;
+        es.hybrid.thresholdDb = -12.0f;
+        es.unityGain = true;
+        es.external = true;
+        e.setSettings (es);
+        e.prepare (48000.0, 64, 2);
+        juce::AudioBuffer<float> mainBuf (2, 64), key (2, 64);
+        float outPeak = 0.0f;
+        for (int k = 0; k < 1500; ++k)
+        {
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 64; ++i)
+                {
+                    mainBuf.setSample (c, i, in.getSample (c, (k * 64 + i) % in.getNumSamples()));
+                    key.setSample (c, i, loudKey ? 0.9f * std::sin (0.02f * (float) (k * 64 + i)) : 0.0f);
+                }
+            e.process (mainBuf, &key, 64);
+            if (k > 100) outPeak = juce::jmax (outPeak, mainBuf.getMagnitude (0, 0, 64));
+        }
+        const float db = juce::Decibels::gainToDecibels (outPeak);
+        if (loudKey) check (db < -6.0f, "EXT: a loud key ducks the main signal (" + juce::String (db, 2) + ")");
+        else         check (db > -3.0f, "EXT: a silent key leaves the main signal alone (" + juce::String (db, 2) + ")");
+    }
+    // state round trip
+    {
+        auto a = makeProcessor(), b = makeProcessor();
+        setParam (*a, ids::balance, 77.0f);
+        setParam (*a, ids::smooth, 1.2f);
+        setParam (*a, ids::dither, 3.0f);
+        juce::MemoryBlock mb;
+        a->getStateInformation (mb);
+        b->setStateInformation (mb.getData(), (int) mb.getSize());
+        check (std::abs (b->param (ids::balance).convertFrom0to1 (b->param (ids::balance).getValue()) - 77.0f) < 0.1f, "state round trip");
+    }
+    // Global Lock: a preset keeps threshold and out
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::threshold, -11.0f);
+        setParam (*p, ids::output, -1.0f);
+        for (int i = 0; i < (int) p->presets.getPresets().size(); ++i)
+            if (p->presets.getPresets()[(size_t) i].name == "Pure Clipper") p->presets.loadPreset (i);
+        const float t = p->param (ids::threshold).convertFrom0to1 (p->param (ids::threshold).getValue());
+        const float b = p->param (ids::balance).convertFrom0to1 (p->param (ids::balance).getValue());
+        check (std::abs (t + 11.0f) < 0.01f && std::abs (b - 100.0f) < 0.1f, "Global Lock keeps threshold, loads balance");
+        p->setGlobalLock (false);
+        for (int i = 0; i < (int) p->presets.getPresets().size(); ++i)
+            if (p->presets.getPresets()[(size_t) i].name == "Pure Clipper") p->presets.loadPreset (i);
+        const float t2 = p->param (ids::threshold).convertFrom0to1 (p->param (ids::threshold).getValue());
+        check (std::abs (t2 + 2.0f) < 0.01f, "Global Lock off loads the threshold");
+    }
+    // CPU
+    for (int os : { 0, 2, 4, 6 })
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::oversampling, (float) os);
+        p->applyPendingChanges();
+        setParam (*p, ids::threshold, -8.0f);
+        setParam (*p, ids::truePeak, 1.0f);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        run (*p, in);
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::cout << "  CPU " << getOversamplingNames()[os] << ": " << juce::String (100.0 * ms / 2000.0, 2) << " % of real time\n";
+    }
+}
+
+//==============================================================================
+static int render (const juce::StringArray& args)
+{
+    const int at = args.indexOf ("--render");
+    juce::File inFile (args[at + 1]), outFile (args[at + 2]);
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> rd (wav.createReaderFor (new juce::FileInputStream (inFile), true));
+    if (rd == nullptr) { std::cout << "can't read " << inFile.getFullPathName() << "\n"; return 1; }
+    const int len = (int) rd->lengthInSamples;
+    juce::AudioBuffer<float> in (2, len);
+    rd->read (&in, 0, len, 0, true, true);
+    auto p = makeProcessor (rd->sampleRate, 512);
+    for (int i = at + 3; i < args.size(); ++i)
+    {
+        const auto id = args[i].upToFirstOccurrenceOf ("=", false, false);
+        const float v = args[i].fromFirstOccurrenceOf ("=", false, false).getFloatValue();
+        if (p->apvts.getParameter (id) == nullptr) { std::cout << "no parameter " << id << "\n"; continue; }
+        setParam (*p, id, v);
+    }
+    p->applyPendingChanges();
+    const int lat = p->getLatencySamples();
+    juce::AudioBuffer<float> padded (2, len + lat);
+    padded.clear();
+    for (int c = 0; c < 2; ++c) padded.copyFrom (c, 0, in, c, 0, len);
+    const auto out = run (*p, padded);
+    juce::AudioBuffer<float> aligned (2, len);
+    for (int c = 0; c < 2; ++c) aligned.copyFrom (c, 0, out, c, lat, len);
+    outFile.deleteFile();
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (outFile), rd->sampleRate, 2, 32, {}, 0));
+    w->writeFromAudioSampleBuffer (aligned, 0, len);
+    std::cout << "latency " << lat << ", wrote " << outFile.getFullPathName() << "\n";
+    return 0;
+}
+
+static int runTests()
+{
+    testCeiling();
+    testTruePeak();
+    testLatencyAndNulls();
+    testUnityAndGain();
+    testBalanceShape();
+    testLinks();
+    testDither();
+    testLoudness();
+    testStress();
+    std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
+    return failures == 0 ? 0 : 1;
+}
+
+int runSnapshots (int argc, char** argv);   // Snapshots.cpp
+
+int main (int argc, char** argv)
+{
+    juce::StringArray args (argv + 1, argc - 1);
+    if (args.contains ("--snapshot")) return runSnapshots (argc, argv);
+    juce::ScopedJuceInitialiser_GUI gui;
+    if (args.contains ("--render")) return render (args);
+    return runTests();
+}

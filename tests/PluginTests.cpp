@@ -174,6 +174,37 @@ static void testTruePeak()
     }
 }
 
+static void testSampleRates()
+{
+    std::cout << "Sample rates: ceiling, true peak and latency at 44.1 and 96 kHz\n";
+    for (double sr : { 44100.0, 96000.0 })
+        for (int os : { 0, 2 })
+        {
+            auto p = makeProcessor (sr, 512);
+            setParam (*p, ids::oversampling, (float) os);
+            p->applyPendingChanges();
+            setParam (*p, ids::threshold, -7.0f);
+            setParam (*p, ids::output, -1.0f);
+            setParam (*p, ids::truePeak, 1.0f);
+            const auto in = music (sr, 3.0, 1.6f);
+            const auto out = run (*p, in);
+            const int from = (int) sr;
+            check (peakDb (out, from) <= -1.0f + 0.001f, juce::String (sr) + " Hz os " + juce::String (os) + ": sample peak " + juce::String (peakDb (out, from), 3));
+            check (truePeakDb (out, from) <= -1.0f + 0.06f, juce::String (sr) + " Hz os " + juce::String (os) + ": true peak " + juce::String (truePeakDb (out, from), 3));
+            // impulse alignment
+            juce::AudioBuffer<float> imp (2, (int) sr);
+            imp.clear();
+            imp.setSample (0, 500, 0.2f);
+            auto q = makeProcessor (sr, 256);
+            setParam (*q, ids::oversampling, (float) os);
+            q->applyPendingChanges();
+            const auto r = run (*q, imp, 256);
+            int at = 0; float best = 0.0f;
+            for (int i = 0; i < r.getNumSamples(); ++i) if (std::abs (r.getSample (0, i)) > best) { best = std::abs (r.getSample (0, i)); at = i; }
+            check (at - 500 == q->getLatencySamples(), juce::String (sr) + " Hz os " + juce::String (os) + ": latency " + juce::String (at - 500) + " vs " + juce::String (q->getLatencySamples()));
+        }
+}
+
 static void testLatencyAndNulls()
 {
     std::cout << "Latency, bypass and Delta\n";
@@ -582,6 +613,7 @@ static int runTests()
     testCeiling();
     testTruePeak();
     testLatencyAndNulls();
+    testSampleRates();
     testUnityAndGain();
     testBalanceShape();
     testLinks();

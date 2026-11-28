@@ -1,7 +1,7 @@
 // ST Master whole-plugin tests: the ceiling at every setting, true peak, latency, Delta / bypass nulls, 1:1, stereo
 // links, oversampling, dither, loudness (BS.1770 / EBU Tech 3342), processor stress, state, presets, and editor
 // snapshots (--snapshot <dir>). --render <in.wav> <out.wav> [id=value ...] renders a file (latency compensated), for
-// comparing measurements with other processors.
+// comparing measurements with other processors. --usecases <dir> [scene ...] renders the website videos.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
@@ -624,12 +624,14 @@ static int runTests()
     return failures == 0 ? 0 : 1;
 }
 
-int runSnapshots (int argc, char** argv);   // Snapshots.cpp
+int runSnapshots (int argc, char** argv);      // Snapshots.cpp
+int runUseCaseVideos (int argc, char** argv);  // UseCases.cpp
 
 int main (int argc, char** argv)
 {
     juce::StringArray args (argv + 1, argc - 1);
     if (args.contains ("--snapshot")) return runSnapshots (argc, argv);
+    if (args.contains ("--usecases")) return runUseCaseVideos (argc, argv);
     juce::ScopedJuceInitialiser_GUI gui;
     if (args.contains ("--render")) return render (args);
     return runTests();

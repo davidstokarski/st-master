@@ -33,6 +33,8 @@ Plugin-specific notes:
   bypass / Delta nulls, 1:1, balance shape, links, dither, loudness against EBU cases, stress, state, Global Lock, CPU),
   `StMasterPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stms StAu`.
   `StMasterPluginTests --render in.wav out.wav threshold=-6 balance=50 ...` renders a file latency-compensated for
-  measurements.
+  measurements. Website videos: `StMasterPluginTests --usecases <dir> [scene ...]` (`tests/UseCases.cpp`, on the shell's
+  `st_shell/testing/st_video.h`): scenes loud-master, delta-listen, streaming-check, and reel (pointer-free; 4.3 s of it
+  from 1.5 s is ST Master's segment of the website reel).
 - Release: `scripts/release.sh`.
 - Anything reusable belongs in st-shell, not here.

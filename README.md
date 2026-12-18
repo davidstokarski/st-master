@@ -18,6 +18,11 @@ Copy `ST Master.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST Master.compone
 The builds are ad-hoc signed. If macOS blocks them, run
 `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"ST Master.vst3" ~/Library/Audio/Plug-Ins/Components/"ST Master.component"`.
 
+**Download (Windows, 64-bit):**
+[ST-Master-Windows.zip](https://github.com/davidstokarski/st-master/releases/latest/download/ST-Master-Windows.zip).
+On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST Master.vst3` to
+`C:\Program Files\Common Files\VST3\`. The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
+
 ## Quick start
 
 1. Put ST Master last on your master bus.

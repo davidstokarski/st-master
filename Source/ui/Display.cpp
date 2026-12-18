@@ -251,11 +251,11 @@ void WaveDisplay::mouseMove (const juce::MouseEvent& e)
     const bool dl = (ro || hoverReadout) && deltaBounds().expanded (2.0f).contains (e.position);
     if (line != hoverLine || ro != hoverReadout || dl != hoverDelta) { hoverLine = line; hoverReadout = ro; hoverDelta = dl; repaint(); }
     setMouseCursor (dl ? juce::MouseCursor::PointingHandCursor : (line ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor));
-    setTooltip (dl ? "Delta: hear only what is being removed. Click to switch it on / off, or press and hold to listen until you let go "
-                     "(drag up or down while holding to move the threshold)."
-                   : (line ? "Threshold: drag down for more gain reduction (and more loudness unless 1:1 is on). Shift = fine, "
-                             "double-click the readout to type a value (4 = -4.00 dB), Option-click to reset."
-                           : "Your input, scrolling: violet below the threshold, dark above it; red from the top = gain reduction."));
+    setTooltip (dl ? juce::String ("Delta: hear only what is being removed. Click to switch it on / off, or press and hold to listen until you let go "
+                     "(drag up or down while holding to move the threshold).")
+                   : (line ? juce::String ("Threshold: drag down for more gain reduction (and more loudness unless 1:1 is on). Shift = fine, "
+                             "double-click the readout to type a value (4 = -4.00 dB), ") + st::platform::kAltKey + "-click to reset."
+                           : juce::String ("Your input, scrolling: violet below the threshold, dark above it; red from the top = gain reduction.")));
 }
 
 void WaveDisplay::mouseExit (const juce::MouseEvent&)

@@ -1,6 +1,7 @@
 // Editor snapshots: StMasterPluginTests --snapshot <dir> renders the editor in its important states as PNGs (2x).
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <st_shell/testing/st_test_app.h>
 
 using namespace stmaster;
 
@@ -167,5 +168,5 @@ int runSnapshots (int argc, char** argv)
     juce::StringArray args (argv + 1, argc - 1);
     snapshotDir = juce::File (args[args.indexOf ("--snapshot") + 1]);
     juce::JUCEApplicationBase::createInstance = &createSnapshotApp;
-    return juce::JUCEApplicationBase::main (argc, (const char**) argv);
+    return st::runTestApp (argc, argv);
 }

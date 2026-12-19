@@ -20,6 +20,7 @@ namespace
 PanelKnob::PanelKnob (juce::RangedAudioParameter& p, juce::UndoManager* um, const juce::String& label, float r)
     : st::Knob (p, um, label), radius (r), caption (label)
 {
+    setTitle (label);   // screen readers; the caption itself turns into the value
 }
 
 void PanelKnob::place (float centreX, float centreY, float captionBaseline, int width)
@@ -106,6 +107,7 @@ void BalanceKnob::paintFace (juce::Graphics& g)
 ThresholdDial::ThresholdDial (StMasterProcessor& p)
     : st::Knob (p.param (ids::threshold), &p.undoManager, "Threshold"), live (p.getEngine().history)
 {
+    setTitle ("Threshold");
 }
 
 bool ThresholdDial::hitTest (int x, int y)

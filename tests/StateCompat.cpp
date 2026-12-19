@@ -64,7 +64,7 @@ struct Tally
         ++count;
         if (! ok) { ++bad; if (examples.size() < 6) examples.add (example); }
     }
-    void near (double got, double expected, double tolerance, const juce::String& name)
+    void isNear (double got, double expected, double tolerance, const juce::String& name)
     {
         const double d = std::abs (got - expected);
         worst = juce::jmax (worst, d);
@@ -310,8 +310,8 @@ void expectValues (StMasterProcessor& p, const Released& rel, const Released::St
         if (except.contains (r.id)) continue;
         if (auto* q = p.apvts.getParameter (r.id))
         {
-            t.near (q->getValue(), state.value.at (r.id), tolerance, r.id);
-            t.near (p.apvts.getRawParameterValue (r.id)->load(), state.plain.at (r.id), plainTolerance (r, state.plain.at (r.id), tolerance), r.id + " (plain)");
+            t.isNear (q->getValue(), state.value.at (r.id), tolerance, r.id);
+            t.isNear (p.apvts.getRawParameterValue (r.id)->load(), state.plain.at (r.id), plainTolerance (r, state.plain.at (r.id), tolerance), r.id + " (plain)");
         }
         else t.add (false, r.id + " is gone");
     }
@@ -375,17 +375,17 @@ void testParameters (const Released& rel)
         groups.add ((g.isEmpty() ? juce::String() : g.getLast()->getID()) == r.group, r.id);
         flags.add (q->isAutomatable() == r.automatable && q->getVersionHint() == r.hint, r.id);
         const auto& range = q->getNormalisableRange();
-        ranges.near (range.start, r.min, 0.0, r.id + " minimum");
-        ranges.near (range.end, r.max, 0.0, r.id + " maximum");
-        ranges.near (range.interval, r.interval, 0.0, r.id + " interval");
-        ranges.near (range.skew, r.skew, 0.0, r.id + " skew");
+        ranges.isNear (range.start, r.min, 0.0, r.id + " minimum");
+        ranges.isNear (range.end, r.max, 0.0, r.id + " maximum");
+        ranges.isNear (range.interval, r.interval, 0.0, r.id + " interval");
+        ranges.isNear (range.skew, r.skew, 0.0, r.id + " skew");
         steps.add (stepsOf (*q) == r.steps, r.id + " has " + juce::String (stepsOf (*q)) + ", had " + juce::String (r.steps));
-        defaults.near (q->getDefaultValue(), r.def, kValueTolerance, r.id);
-        defaults.near (q->convertFrom0to1 (q->getDefaultValue()), r.defPlain, plainTolerance (r, r.defPlain, kValueTolerance), r.id + " (plain)");
+        defaults.isNear (q->getDefaultValue(), r.def, kValueTolerance, r.id);
+        defaults.isNear (q->convertFrom0to1 (q->getDefaultValue()), r.defPlain, plainTolerance (r, r.defPlain, kValueTolerance), r.id + " (plain)");
         for (auto& [percent, t] : r.text)
         {
             text.add (q->getText ((float) percent * 0.01f, 200) == t, r.id + " at " + juce::String (percent) + "%: " + q->getText ((float) percent * 0.01f, 200) + ", was " + t);
-            typed.near (q->getValueForText (t), r.typed.at (percent), kValueTolerance, r.id + " \"" + t + "\"");
+            typed.isNear (q->getValueForText (t), r.typed.at (percent), kValueTolerance, r.id + " \"" + t + "\"");
         }
         if (r.steps > 0)
         {
@@ -607,7 +607,7 @@ void testPresets (const Released& rel)
             if (r.id == ids::external) continue;
             const auto it = old.values.find (r.id);
             const double v = it == old.values.end() ? r.defPlain : it->second;
-            t.near (p.apvts.getRawParameterValue (r.id)->load(), v, plainTolerance (r, v, kReloadTolerance), r.id);
+            t.isNear (p.apvts.getRawParameterValue (r.id)->load(), v, plainTolerance (r, v, kReloadTolerance), r.id);
         }
     }
 }
@@ -718,7 +718,7 @@ void testOddStates (const Released& rel)
         }));
         expectValues (p, rel, was, "state with missing parameters: the others", kValueTolerance, missing);
         Tally t ("missing parameters are at their default in a new instance");
-        for (auto& id : missing) t.near (p.param (id).getValue(), p.param (id).getDefaultValue(), kReloadTolerance, id);
+        for (auto& id : missing) t.isNear (p.param (id).getValue(), p.param (id).getDefaultValue(), kReloadTolerance, id);
     }
 
     // garbage changes nothing
@@ -977,7 +977,7 @@ void testOldBinary (const Released& rel)
             {
                 const auto it = now.plain.find (r.id);
                 if (it == now.plain.end()) t.add (false, step + " " + r.id + " is gone");
-                else t.near (it->second, was.plain.at (r.id), plainTolerance (r, was.plain.at (r.id), 0.0), step + " " + r.id);
+                else t.isNear (it->second, was.plain.at (r.id), plainTolerance (r, was.plain.at (r.id), 0.0), step + " " + r.id);
             }
             return std::pair { a, b };
         };
@@ -1003,7 +1003,7 @@ void testOldBinary (const Released& rel)
         {
             Tally t (what + " has the same values");
             for (auto& r : rel.params)
-                if (auto* q = p.apvts.getParameter (r.id)) t.near (old.get (r), q->getValue(), kReloadTolerance, r.id);
+                if (auto* q = p.apvts.getParameter (r.id)) t.isNear (old.get (r), q->getValue(), kReloadTolerance, r.id);
         }
         const Saved back (old.save());
         check (back.presetName == now.presetName, what + " shows the same preset name");
@@ -1036,12 +1036,12 @@ void testOldBinary (const Released& rel)
         OldAu fresh (au);
         const auto was = fresh.render (spec, blob);
         const auto name = "setting " + juce::String (i);
-        latencies.near (latency, fresh.latency(), 0.0, name);
+        latencies.isNear (latency, fresh.latency(), 0.0, name);
         if (was.peak < 1.0e-4f) ++silent;
         if (sameArithmetic)
             for (size_t b = 0; b < now.hashes.size(); ++b) sound.add (now.hashes[b] == was.hashes[b], name + " block " + juce::String ((int) b));
         else
-            for (size_t k = 0; k < now.kept.size(); ++k) sound.near (now.kept[k], was.kept[k], 1.0e-3 * juce::jmax (1.0f, was.peak), name);
+            for (size_t k = 0; k < now.kept.size(); ++k) sound.isNear (now.kept[k], was.kept[k], 1.0e-3 * juce::jmax (1.0f, was.peak), name);
     }
     check (silent == 0, "the random settings can be heard");
     std::cout << "    random settings: " << sound.count - sound.bad << " of " << sound.count << (sameArithmetic ? " blocks identical\n" : " samples close enough\n");

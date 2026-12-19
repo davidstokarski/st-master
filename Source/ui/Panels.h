@@ -145,6 +145,19 @@ private:
     const juce::String text;
 };
 
+/** In and Out in the footer: an st::NumberBox with the gestures of the knobs: drag, double-click to type, Cmd-click (Ctrl
+    on Windows) or Option-click to reset. */
+class FooterValue : public st::NumberBox
+{
+public:
+    using st::NumberBox::NumberBox;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+private:
+    std::unique_ptr<juce::TextEditor> entry;
+};
+
 /** Footer: Oversampling, True Peak, Dither, DC, 1:1, EXT on the left; Global Lock, In, Out and Bypass on the right. */
 class FooterBar : public juce::Component, private juce::Timer
 {
@@ -163,7 +176,7 @@ private:
     FooterKey truePeak, dc, unity, external, bypass;
     st::FlatButton dither { "", "Dither for the bit depth you export to (click for bit depth and noise shaping)" };
     st::FlatButton lock { "", "" };
-    st::NumberBox input, output;
+    FooterValue input, output;
     juce::String lastDither;
     bool lastLock = true, lastSc = false;
 

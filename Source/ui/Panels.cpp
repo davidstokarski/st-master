@@ -391,7 +391,7 @@ FooterBar::FooterBar (StMasterProcessor& p)
                       "so you judge the sound without the level boost.");
     bypass.setTooltip ("Bypass: click-free, latency compensated. The loudness readings hold while it's on.");
     input.setFlatStyle (true);
-    input.setTooltip ("Input gain into ST Master (-24 to +24 dB). The IN meter shows the level after it.");
+    input.setTooltip ("Input gain into ST Master (-24 to +24 dB). The IN meter shows the level after it. Drag, or double-click to type.");
     output.setFlatStyle (true);
     output.setTooltip ("Out: the ceiling. With 1:1 off, peaks never go above it (-1.00 for streaming, -0.10 to -0.30 for CD or club); "
                        "with 1:1 on they land at threshold + Out. Drag, or double-click to type.");
@@ -458,6 +458,43 @@ void FooterKey::paint (juce::Graphics& g)
     }
     g.setColour (isOn() ? lit : isMouseOver() ? t.text : t.silkInkQuiet);
     style::textOn (g, text, st::fonts::semibold (14.0f), x, 24.8f);
+}
+
+void FooterValue::paint (juce::Graphics& g)
+{
+    if (entry == nullptr) st::NumberBox::paint (g);   // not while a value is being typed
+}
+
+void FooterValue::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isCommandDown() && ! e.mods.isPopupMenu()) { resetToDefault(); return; }
+    st::NumberBox::mouseDown (e);
+}
+
+void FooterValue::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || e.mods.isCommandDown() || e.mods.isAltDown()) return;
+    entry = std::make_unique<juce::TextEditor>();
+    addAndMakeVisible (*entry);
+    entry->setBounds (getLocalBounds().withSizeKeepingCentre (juce::jmin (84, getWidth()), 24));
+    entry->setJustification (juce::Justification::centred);
+    entry->setFont (st::fonts::semibold (13.0f));
+    entry->setText (param.getText (normValue, 32), false);
+    entry->selectAll();
+    auto finish = [this] (bool apply)
+    {
+        if (entry == nullptr) return;
+        if (apply) setNormalisedAsGesture (param.getValueForText (entry->getText()));
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<FooterValue> (this)]
+        {
+            if (safe != nullptr) { safe->entry.reset(); safe->repaint(); }
+        });
+    };
+    entry->onReturnKey = [finish] { finish (true); };
+    entry->onEscapeKey = [finish] { finish (false); };
+    entry->onFocusLost = [finish] { finish (true); };
+    entry->grabKeyboardFocus();
+    repaint();
 }
 
 void FooterBar::paint (juce::Graphics& g)

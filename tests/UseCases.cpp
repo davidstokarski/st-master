@@ -92,7 +92,7 @@ std::vector<Scene> scenes()
         dir.move ([&dir] { auto& m = editorOf (dir)->getMeterPanel(); return dir.pointIn (m, m.getTab().getCentre()); }, 1.2);
         dir.click();                                               // open the loudness readings
         dir.wait (5.0);                                            // LUFS settle; penalties need 10 s of audio
-        dir.move ([&dir] { return dir.centreOf (dir.findType<st::PillButton> ([] (st::PillButton& b) { return b.getButtonText() == "Loudness Penalty"; })); }, 1.2);
+        dir.move ([&dir] { return dir.centreOf (dir.findType<juce::Button> ([] (juce::Button& b) { return b.getButtonText() == "Loudness Penalty"; })); }, 1.2);
         dir.click();
         dir.wait (1.6);
         dir.move ([&dir]

@@ -76,7 +76,7 @@ private:
 /** The whole-window display: the input scrolling from right to left on a 0..-48 dB scale, grey from the threshold down
     and a faint outline above it, gain reduction hanging from 0 dB in purple threads with the deepest reduction of each
     stretch labelled, and the threshold: a warm-white line with its readout on the left (drag it, Shift for fine,
-    double-click to type, Option-click to reset) and the Delta button (headphones) next to the readout: click to hear
+    double-click to type, Cmd / Ctrl-click to reset) and the Delta button (headphones) next to the readout: click to hear
     only what's removed, or press and hold to hear it until you let go (drag while holding to move the threshold).
 
     Time runs at a fixed speed (pixels per second), so a wider window shows a longer stretch. The background is

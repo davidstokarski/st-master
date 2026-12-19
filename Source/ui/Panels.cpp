@@ -460,43 +460,6 @@ void FooterKey::paint (juce::Graphics& g)
     style::textOn (g, text, st::fonts::semibold (14.0f), x, 24.8f);
 }
 
-void FooterValue::paint (juce::Graphics& g)
-{
-    if (entry == nullptr) st::NumberBox::paint (g);   // not while a value is being typed
-}
-
-void FooterValue::mouseDown (const juce::MouseEvent& e)
-{
-    if (e.mods.isCommandDown() && ! e.mods.isPopupMenu()) { resetToDefault(); return; }
-    st::NumberBox::mouseDown (e);
-}
-
-void FooterValue::mouseDoubleClick (const juce::MouseEvent& e)
-{
-    if (e.mods.isPopupMenu() || e.mods.isCommandDown() || e.mods.isAltDown()) return;
-    entry = std::make_unique<juce::TextEditor>();
-    addAndMakeVisible (*entry);
-    entry->setBounds (getLocalBounds().withSizeKeepingCentre (juce::jmin (84, getWidth()), 24));
-    entry->setJustification (juce::Justification::centred);
-    entry->setFont (st::fonts::semibold (13.0f));
-    entry->setText (param.getText (normValue, 32), false);
-    entry->selectAll();
-    auto finish = [this] (bool apply)
-    {
-        if (entry == nullptr) return;
-        if (apply) setNormalisedAsGesture (param.getValueForText (entry->getText()));
-        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<FooterValue> (this)]
-        {
-            if (safe != nullptr) { safe->entry.reset(); safe->repaint(); }
-        });
-    };
-    entry->onReturnKey = [finish] { finish (true); };
-    entry->onEscapeKey = [finish] { finish (false); };
-    entry->onFocusLost = [finish] { finish (true); };
-    entry->grabKeyboardFocus();
-    repaint();
-}
-
 void FooterBar::paint (juce::Graphics& g)
 {
     for (float x : { 177.6f, 281.6f, 396.8f, 564.8f, 713.6f, 918.4f })

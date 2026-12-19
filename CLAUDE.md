@@ -29,7 +29,7 @@ Plugin-specific notes:
   burst attack / release, loudness and crest on music). Keep the tests in `testBalanceShape` passing when you tune it,
   and re-measure (`--render`, below) rather than guessing.
 - UI: `Source/ui/Display.*` (waveform, threshold, Delta), `Source/ui/Meters.*` (IN / GR / OUT + loudness panel),
-  `Source/ui/Panels.*` (knob tray, chain, footer, Dither and Loudness Penalty popovers), `Source/PluginEditor.*`.
+  `Source/ui/Panels.*` (Threshold dial, Balance and the glass panels, chain, footer, Dither and Loudness Penalty popovers), `Source/PluginEditor.*`.
 - Verify: `StMasterPluginTests` (ceiling at every balance / smooth / oversampling, true peak, latency per oversampling,
   bypass / Delta nulls, 1:1, balance shape, links, dither, loudness against EBU cases, stress, state, Global Lock, CPU),
   `StMasterPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stms StAu`.

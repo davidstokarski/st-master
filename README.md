@@ -55,7 +55,7 @@ oversampling setting (6.1 ms with oversampling off at 48 kHz), so nothing moves 
 ## Controls
 
 - **Threshold** (-30 to 0 dB): the dotted line. Drag it or its readout, Shift for fine, double-click the readout to
-  type (4 = -4.00 dB), Option-click to reset. **Delta** (headphones next to the readout): click to toggle, press and
+  type (4 = -4.00 dB), Cmd-click (Ctrl-click on Windows) to reset. **Delta** (headphones next to the readout): click to toggle, press and
   hold to listen while held, drag while holding to move the threshold.
 - **Balance** (0 to 100 %, default 50), **Smooth** (0.083 to 3 ms), **Release** (0.10 to 0.40 ms),
   **Transients** and **Sustain** links (0 to 100 %, chained by default; click the chain to set them separately).

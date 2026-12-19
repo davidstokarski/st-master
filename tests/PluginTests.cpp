@@ -5,6 +5,7 @@
 // processors. --usecases <dir> [scene ...] renders the website videos.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <st_shell/testing/st_gestures.h>
 
 using namespace stmaster;
 
@@ -609,6 +610,16 @@ static int render (const juce::StringArray& args)
     return 0;
 }
 
+// Double-click types a value, Cmd (Ctrl on Windows) click resets, on every control that holds a number.
+static void testGestures()
+{
+    auto p = makeProcessor();
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    const int tried = st::testing::checkGestures (*ed, [] (bool ok, const juce::String& what) { if (! ok) check (false, what); });
+    check (tried > 5, "gestures on every knob and value");
+    std::cout << "  gestures: " << tried << " knobs and values type on double-click and reset on Cmd-click\n";
+}
+
 int runStateCompat (int& numChecks);   // StateCompat.cpp
 
 static int runTests()
@@ -623,6 +634,7 @@ static int runTests()
     testDither();
     testLoudness();
     testStress();
+    testGestures();
     {
         int checks = 0;
         failures += runStateCompat (checks);

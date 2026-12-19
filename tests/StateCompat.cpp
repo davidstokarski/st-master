@@ -868,7 +868,7 @@ struct OldAu
         }, [] (const char*, float) {});
     }
 
-    /** The state it would give Logic to save. */
+    /** The state it would give its host to save. */
     juce::MemoryBlock save() const
     {
         juce::MemoryBlock mb;
@@ -933,7 +933,7 @@ void testOldBinary (const Released& rel)
     if (old.unit == nullptr) return;
     check (Saved (old.save()).version == kVersion, juce::String (kVersion) + " AU is that version");
 
-    // Logic's parameter list is sorted by version hint, then ID
+    // AU hosts may list parameters by position: the wrapper sorts them by version hint, then ID
     {
         struct Entry { juce::uint32 id; int hint; };
         std::vector<Entry> now;

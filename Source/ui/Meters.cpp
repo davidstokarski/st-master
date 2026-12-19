@@ -93,8 +93,9 @@ void MeterPanel::resized()
 {
     const auto box = getPanelBox();
     penaltyButton.setBounds (juce::Rectangle<float> (box.getX() + 174.4f, box.getBottom() - 46.4f, 134.4f, 27.2f).toNearestInt());
-    penaltyButton.setAlpha (juce::jlimit (0.0f, 1.0f, (open.current - 0.5f) * 2.0f));
-    penaltyButton.setVisible (open.current > 0.5f);
+    const float shown = (open.current - 0.93f) / 0.06f;   // appears once the panel is wide enough to hold it
+    penaltyButton.setAlpha (juce::jlimit (0.0f, 1.0f, shown));
+    penaltyButton.setVisible (shown > 0.0f);
 }
 
 void MeterPanel::updateLevel (Meter& m, const std::array<float, 2>& db, double dt, bool reduction)

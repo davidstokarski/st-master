@@ -482,7 +482,7 @@ void FooterBar::resized()
 
 //==============================================================================
 DitherPopover::DitherPopover (StMasterProcessor& p)
-    : st::Popover ("Dither", "set it to your export's bit depth"), proc (p),
+    : st::Popover ("Dither", "set it to your export's bit depth"),
       bits (p.param (ids::dither), &p.undoManager, { "Off", "16", "18", "20", "22", "24" }),
       shaping (p.param (ids::noiseShaping), &p.undoManager)
 {
@@ -511,7 +511,7 @@ void DitherPopover::paintContent (juce::Graphics& g)
     g.setFont (st::fonts::regular (11.5f));
     g.setColour (t.textFaint);
     g.drawFittedText ("24-bit or anything processed further: 24, None. 16-bit masters (CD, DDP): 16, Optimized (Weighted for quiet "
-                      "acoustic material). Turn your DAW's own dither off.", noteRow, juce::Justification::topLeft, 3);
+                      "acoustic material). Turn your DAW's own dither off.", noteRow, juce::Justification::topLeft, 3, 1.0f);
 }
 
 //==============================================================================
@@ -609,7 +609,7 @@ void PenaltyPopover::paintContent (juce::Graphics& g)
             + (gain < 0.0f ? "down " : "up ") + juce::String (std::abs (gain), 1) + " dB. Click again or close to stop.";
     }
     else msg = "Click a service to hear your track at its playback level. Penalties are a check, not a target.";
-    g.drawFittedText (msg, status.reduced (4, 0), juce::Justification::centredLeft, 2);
+    g.drawFittedText (msg, status.reduced (4, 0), juce::Justification::centredLeft, 2, 1.0f);
 }
 
 } // namespace stmaster

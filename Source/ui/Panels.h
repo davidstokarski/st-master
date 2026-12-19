@@ -5,17 +5,6 @@
 namespace stmaster
 {
 
-/** The chain between Transients and Sustain (bound to link_lock): when on, the two knobs move together. */
-class ChainButton : public juce::Button
-{
-public:
-    explicit ChainButton (StMasterProcessor&);
-    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
-    void clicked() override;
-private:
-    StMasterProcessor& proc;
-};
-
 //==============================================================================
 /** The knob of the glass panels: st::Knob with every gesture, drawn as a dark face in a thin open outline with a warm
     white value arc (a dot at the minimum). The caption turns into the value while the knob is hovered or dragged. */
@@ -191,7 +180,6 @@ public:
     static constexpr int panelWidth = 440, panelHeight = 176;
 
 private:
-    StMasterProcessor& proc;
     st::Segmented bits, shaping;
     void layoutContent (juce::Rectangle<int>) override;
     void paintContent (juce::Graphics&) override;

@@ -5,40 +5,38 @@ namespace stmaster::style
 
 void applyTheme()
 {
-    // Graphite with a violet cast: a mastering tool, violet for the identity, red for what it takes away.
+    // The same graphite as the rest of the family, in ST Comp's and ST Split's two hues: warm white for everything you
+    // set, purple for what is taken away.
     auto& t = st::Theme::get();
-    t.bg0 = juce::Colour (0xff08070c);
-    t.bg1 = juce::Colour (0xff0e0c14);
-    t.bg2 = juce::Colour (0xff15121d);
-    t.bg3 = juce::Colour (0xff1e1a28);
-    t.bg4 = juce::Colour (0xff2a2536);
-    t.stroke = juce::Colour (0xff2a2534);
-    t.strokeSoft = juce::Colour (0xff17141e);
+    t.style = st::Theme::Style::silk;             // smoked glass, lifted tabs, open knob outlines, sentence case
+    t.displayTop  = juce::Colour (0xff27252c);
+    t.displayGlow = juce::Colour (0xff3b3a43);
+    t.bg0 = juce::Colour (0xff111013);
+    t.bg1 = juce::Colour (0xff18171b);
+    t.bg2 = juce::Colour (0xff1f1e23);
+    t.bg3 = juce::Colour (0xff29282e);
+    t.bg4 = juce::Colour (0xff36353c);
+    t.stroke = juce::Colour (0xff36353b);
+    t.strokeSoft = juce::Colour (0xff201f24);
     t.highlight = juce::Colour (0x12ffffff);
-    t.displayTop = juce::Colour (0xff130f1d);
-    t.displayGlow = juce::Colour (0xff4a2a8a);   // violet light
-    t.glassPanel = juce::Colour (0xb8171322);
-    t.knobLight = juce::Colour (0xffbdb9c6);
-    t.knobDark = juce::Colour (0xff6b6776);
-    t.buttonTop = juce::Colour (0xff57525f);
-    t.buttonBottom = juce::Colour (0xff3d3946);
-    t.text = juce::Colour (0xffefecf6);
-    t.textDim = juce::Colour (0xffa9a3b8);
-    t.textFaint = juce::Colour (0xff6c667b);
-    t.accent = juce::Colour (0xffa26bff);        // violet
-    t.accent2 = juce::Colour (0xffd7b8ff);       // lavender
-    t.spectrum = juce::Colour (0xffb9aed4);
-    t.curve = juce::Colour (0xffefe6ff);
-    t.danger = juce::Colour (0xffff5a4c);        // gain reduction
-    t.positive = juce::Colour (0xff6fb8ff);
-    t.warning = juce::Colour (0xffffcf5c);       // threshold line
+    t.glassPanel = juce::Colour (0xa8292830);
+    t.text = juce::Colour (0xffeeedf1);
+    t.textDim = juce::Colour (0xffa3a1aa);
+    t.textFaint = juce::Colour (0xff8f8d97);
+    t.spectrum = juce::Colour (0xffd9d7e0);       // waveform and level meters
+    t.curve = juce::Colour (0xfff4f1f8);
+    t.accent = juce::Colour (0xffe6dccd);         // warm white: knobs, threshold, lit footer keys
+    t.accent2 = juce::Colour (0xffe6dccd);
+    t.danger = juce::Colour (0xffe9857c);         // over the ceiling, turned down by a service
+    t.positive = juce::Colour (0xff5b9bf0);
+    t.warning = juce::Colour (0xffd8d04f);
 }
 
-juce::Colour waveTop()         { return juce::Colour (0xffd9b8ff); }
-juce::Colour waveBottom()      { return juce::Colour (0xff5a2fb8); }
-juce::Colour grColour()        { return st::Theme::get().danger; }
-juce::Colour grColour2()       { return juce::Colour (0xffff9a3c); }
-juce::Colour thresholdColour() { return juce::Colour (0xfff2c46b); }
+juce::Colour waveTop()         { return juce::Colour (0xffd9d7e0); }
+juce::Colour waveBottom()      { return juce::Colour (0xff8d8b96); }
+juce::Colour grColour()        { return juce::Colour (0xffa873f2); }
+juce::Colour grColour2()       { return grColour(); }
+juce::Colour thresholdColour() { return st::Theme::get().accent; }
 
 void paintBackdrop (juce::Graphics& g, juce::Rectangle<float> r)
 {

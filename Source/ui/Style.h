@@ -4,8 +4,8 @@
 namespace stmaster::style
 {
 
-/** ST Master's identity: the shared ST tokens recoloured near-black graphite with a deep violet cast, a violet accent
-    (the waveform, rims, lit footer keys), red gain reduction (Theme::danger) and a warm gold threshold line.
+/** ST Master's identity: the family's near-black graphite in the silk style, warm white (Theme::accent) for everything
+    you set (knobs, threshold line, lit footer keys), purple (grColour) for gain reduction, a grey waveform.
     Called once from the processor constructor. */
 void applyTheme();
 
@@ -18,10 +18,10 @@ void paintTray (juce::Graphics&, juce::Rectangle<float> area);
 /** Translucent glass box for floating panels (knob tray, meter panel), with a tapered top-edge light. */
 void paintGlass (juce::Graphics&, juce::Rectangle<float> box, float radius = 14.0f, float opacity = 1.0f);
 
-juce::Colour waveTop();      // light lavender: top of the waveform fill
-juce::Colour waveBottom();   // deep violet: bottom of the waveform fill
-juce::Colour grColour();     // gain reduction (red)
-juce::Colour grColour2();    // deep reduction (orange)
+juce::Colour waveTop();      // light grey: top of the waveform fill
+juce::Colour waveBottom();   // mid grey: bottom of the waveform fill
+juce::Colour grColour();     // gain reduction (purple)
+juce::Colour grColour2();    // deep reduction (the same purple)
 juce::Colour thresholdColour();
 
 } // namespace stmaster::style

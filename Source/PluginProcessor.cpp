@@ -32,7 +32,7 @@ StMasterProcessor::StMasterProcessor()
     refs.bind (apvts);
     registerFactoryPresets (presets);
     stmaster::style::applyTheme();               // graphite with a violet cast
-    st::Knob::setDoubleClickEntersValue (true);  // Pro-style: double-click types a value, Cmd-click resets
+    st::Knob::setDoubleClickEntersValue (true);  // double-click types a value, Cmd-click resets
     ab.keepParameters = getSessionParameters();
     updateKeepParameters();
     apvts.addParameterListener (ids::oversampling, this);

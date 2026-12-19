@@ -11,10 +11,11 @@ metering and a streaming Loudness Penalty preview). Built on the shared module i
 
 Plugin-specific notes:
 
-- North star: the whole-window scrolling waveform workflow of modern mastering clippers (input dark above the
-  threshold, gain reduction hanging from the top with labelled dips, threshold readout + Delta on the left, meters and
-  loudness on the right, global keys in the footer), in the ST look. Graphite with a violet cast, violet accent, red /
-  orange gain reduction, gold threshold (`Source/ui/Style.cpp::applyTheme`). No third-party names, presets or artwork.
+- North star: one scrolling waveform across the window, gain reduction hanging from the top with labelled dips, the
+  threshold readout + Delta on the left, a large centre dial (Threshold, ringed by the live gain reduction), a Balance
+  knob that draws what happens to a peak, meters and loudness on the right, global keys in the footer. The family's silk
+  style on graphite: warm white for what you set, purple for gain reduction (`Source/ui/Style.cpp::applyTheme`). Never
+  mention other companies' products, presets or artwork, in code, comments, docs or tests.
 - Parameters: `Source/Params.*` (IDs are permanent, never rename them). `getGlobalLockParameters()` is what presets
   leave alone while Global Lock is on (a uiState property, saved with the session); `getSessionParameters()` (EXT)
   never comes from presets or A/B.
@@ -24,7 +25,7 @@ Plugin-specific notes:
   HybridPlus -> downsample -> make-up / Out -> guard -> Delta -> dither -> bypass -> preview gain) plus the
   `st::LevelHistory` the display reads. Oversampling changes re-prepare on the message thread
   (`StMasterProcessor::applyPendingChanges`); everything else is allocation-free.
-- The core's behaviour was fitted to measurements of a commercial clip-to-limit mode (THD per frequency and Balance,
+- The core's behaviour was fitted to measurements (THD per frequency and Balance,
   burst attack / release, loudness and crest on music). Keep the tests in `testBalanceShape` passing when you tune it,
   and re-measure (`--render`, below) rather than guessing.
 - UI: `Source/ui/Display.*` (waveform, threshold, Delta), `Source/ui/Meters.*` (IN / GR / OUT + loudness panel),

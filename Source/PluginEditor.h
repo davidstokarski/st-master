@@ -29,6 +29,7 @@ public:
 private:
     StMasterProcessor& proc;
     stmaster::WaveDisplay display;
+    st::FrostPane leftGlass, rightGlass;   // the display shows through them, blurred
     stmaster::MeterPanel meters;
     stmaster::ControlTray tray;
     stmaster::FooterBar footer;
@@ -44,6 +45,7 @@ private:
     void paintOverlay (juce::Graphics&, juce::Rectangle<int> area) override;
     void onFrame (double dt);
     void placeMeters();
+    std::function<void (juce::Graphics&, juce::Rectangle<int>)> backdropBehind();
     void toggleDither();
     void togglePenalty();
     void placePopovers();

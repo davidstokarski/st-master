@@ -38,58 +38,78 @@ juce::Colour grColour()        { return juce::Colour (0xffa873f2); }
 juce::Colour grColour2()       { return grColour(); }
 juce::Colour thresholdColour() { return st::Theme::get().accent; }
 
-void paintBackdrop (juce::Graphics& g, juce::Rectangle<float> r)
+juce::Colour dialWell() { const auto& t = st::Theme::get(); return t.bg0.interpolatedWith (t.bg1, 0.25f); }
+juce::Colour dialTick() { const auto& t = st::Theme::get(); return t.silkTick.interpolatedWith (t.bg0, 0.15f); }
+
+void paintBackdrop (juce::Graphics& g, juce::Rectangle<float> r, float headerHeight, float footerHeight)
 {
     const auto& t = st::Theme::get();
-    juce::ColourGradient base (t.bg0, r.getCentreX(), r.getY(), t.displayTop, r.getCentreX(), r.getBottom(), false);
-    base.addColour (0.55, t.bg1);
+    const float top = r.getY() + headerHeight, bottom = r.getBottom() - footerHeight;
+    juce::ColourGradient base (t.displayTop, 0.0f, top, t.silkWell, 0.0f, bottom, false);
+    base.addColour (0.42, t.bg1);
+    base.addColour (0.75, t.bg0);
     g.setGradientFill (base);
     g.fillRect (r);
 
-    auto pool = [&] (juce::Point<float> c, float radius, juce::Colour col, float alpha)
-    {
-        juce::ColourGradient rg (col.withAlpha (alpha), c.x, c.y, col.withAlpha (0.0f), c.x + radius, c.y, true);
-        g.setGradientFill (rg);
-        g.fillRect (r);
-    };
-    pool ({ r.getX() + r.getWidth() * 0.32f, r.getBottom() + r.getHeight() * 0.05f }, r.getWidth() * 0.62f, t.displayGlow, 0.34f);
-    pool ({ r.getRight() - r.getWidth() * 0.12f, r.getY() + r.getHeight() * 0.3f }, r.getWidth() * 0.3f, t.displayGlow, 0.10f);
+    const auto strip = t.bg0.interpolatedWith (t.bg1, 0.7f);
+    g.setGradientFill (juce::ColourGradient (t.bg1.interpolatedWith (t.bg2, 0.4f), 0.0f, r.getY(), strip, 0.0f, top, false));
+    g.fillRect (r.withBottom (top));
+    g.setColour (juce::Colours::white.withAlpha (0.06f));
+    g.fillRect (r.getX(), top, r.getWidth(), 0.8f);
 
-    juce::ColourGradient vignette (juce::Colours::transparentBlack, r.getCentreX(), r.getY() + r.getHeight() * 0.5f,
-                                   juce::Colours::black.withAlpha (0.4f), r.getX() - r.getWidth() * 0.05f, r.getY() + r.getHeight() * 0.5f, true);
-    g.setGradientFill (vignette);
-    g.fillRect (r);
-}
-
-void paintTray (juce::Graphics& g, juce::Rectangle<float> r)
-{
-    const auto& t = st::Theme::get();
-    juce::Path bar;
-    bar.addRoundedRectangle (r.getX() + 6.0f, r.getY(), r.getWidth() - 12.0f, r.getHeight() + 20.0f, 16.0f, 16.0f, true, true, false, false);
-    g.setGradientFill (juce::ColourGradient (t.bg2.withAlpha (0.94f), 0.0f, r.getY(), t.bg0.withAlpha (0.97f), 0.0f, r.getBottom(), false));
-    g.fillPath (bar);
-    g.saveState();
-    g.reduceClipRegion (bar);
-    g.setGradientFill (juce::ColourGradient (t.displayGlow.withAlpha (0.16f), r.getCentreX(), r.getY(),
-                                             t.displayGlow.withAlpha (0.0f), r.getCentreX() + r.getWidth() * 0.45f, r.getY(), true));
-    g.fillRect (r);
-    g.restoreState();
-    st::paint::fadedLine (g, { r.getX() + 24.0f, r.getY() + 0.5f }, { r.getRight() - 24.0f, r.getY() + 0.5f },
-                          juce::Colours::white.withAlpha (0.10f), 1.0f, 0.18f);
+    g.setColour (strip);
+    g.fillRect (r.withTop (bottom));
+    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.fillRect (r.getX(), bottom, r.getWidth(), 0.8f);
 }
 
 void paintGlass (juce::Graphics& g, juce::Rectangle<float> box, float radius, float opacity)
 {
-    st::paint::softShadow (g, box, radius, 10.0f, 0.45f * opacity);
-    g.setColour (st::Theme::get().glassPanel.withMultipliedAlpha (opacity));
+    const auto& t = st::Theme::get();
+    st::paint::softShadow (g, box, radius, 14.0f, 0.5f * opacity);
+    juce::ColourGradient tint (t.silkCap.brighter (0.06f).withAlpha (0.6f * opacity), 0.0f, box.getY(), t.bg0.withAlpha (0.82f * opacity), 0.0f, box.getBottom(), false);
+    tint.addColour (0.45, t.bg1.interpolatedWith (t.bg2, 0.6f).withAlpha (0.73f * opacity));
+    g.setGradientFill (tint);
     g.fillRoundedRectangle (box, radius);
-    g.setColour (juce::Colours::white.withAlpha (0.04f * opacity));
-    g.drawRoundedRectangle (box.reduced (0.5f), radius, 1.0f);
-    juce::ColourGradient edge (juce::Colours::white.withAlpha (0.0f), box.getX(), 0.0f, juce::Colours::white.withAlpha (0.0f), box.getRight(), 0.0f, false);
-    edge.addColour (0.3, juce::Colours::white.withAlpha (0.13f * opacity));
-    edge.addColour (0.7, juce::Colours::white.withAlpha (0.13f * opacity));
+
+    juce::ColourGradient edge (juce::Colours::white.withAlpha (0.3f * opacity), 0.0f, box.getY(), juce::Colours::white.withAlpha (0.14f * opacity), 0.0f, box.getBottom(), false);
+    edge.addColour (0.3, juce::Colours::white.withAlpha (0.12f * opacity));
     g.setGradientFill (edge);
-    g.fillRect (box.getX() + radius, box.getY() + 0.5f, box.getWidth() - 2.0f * radius, 1.0f);
+    g.drawRoundedRectangle (box.reduced (0.45f), radius - 0.45f, 0.9f);
+}
+
+void strokeArc (juce::Graphics& g, juce::Point<float> c, float radius, float from, float to, float width)
+{
+    if (to < from) std::swap (from, to);
+    to = juce::jmax (to, from + 0.35f / radius);
+    juce::Path p;
+    p.addCentredArc (c.x, c.y, radius, radius, 0.0f, from, to, true);
+    g.strokePath (p, juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void addRadial (juce::Path& p, juce::Point<float> c, float angle, float r0, float r1)
+{
+    p.startNewSubPath (c.getPointOnCircumference (r0, angle));
+    p.lineTo (c.getPointOnCircumference (r1, angle));
+}
+
+void paintKnobFace (juce::Graphics& g, juce::Point<float> c, float radius, float lift)
+{
+    const auto& t = st::Theme::get();
+    const auto light = juce::Colours::white.withAlpha (lift);
+    g.setGradientFill (juce::ColourGradient (t.silkFaceTop.withAlpha (0.96f).overlaidWith (light), c.x, c.y - radius,
+                                             t.silkFace.withAlpha (0.96f).overlaidWith (light), c.x, c.y + radius, false));
+    g.fillEllipse (juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (c));
+    g.setColour (t.silkOutline);
+    strokeArc (g, c, radius, -knobTravel - 0.0175f, knobTravel + 0.0175f, 1.04f);
+}
+
+void textOn (juce::Graphics& g, const juce::String& text, const juce::Font& font, float centreX, float baseline)
+{
+    const float w = st::fonts::stringWidth (font, text);
+    juce::GlyphArrangement ga;
+    ga.addLineOfText (font, text, centreX - w * 0.5f, baseline);
+    ga.draw (g);
 }
 
 } // namespace stmaster::style

@@ -31,7 +31,7 @@ StMasterProcessor::StMasterProcessor()
 {
     refs.bind (apvts);
     registerFactoryPresets (presets);
-    stmaster::style::applyTheme();               // graphite with a violet cast
+    stmaster::style::applyTheme();               // graphite, warm white and purple
     st::Knob::setDoubleClickEntersValue (true);  // double-click types a value, Cmd-click resets
     ab.keepParameters = getSessionParameters();
     updateKeepParameters();

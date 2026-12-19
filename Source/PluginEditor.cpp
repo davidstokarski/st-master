@@ -3,9 +3,14 @@
 using namespace stmaster;
 
 StMasterEditor::StMasterEditor (StMasterProcessor& p)
-    : EditorBase (p, designWidth, designHeight), proc (p), display (p), meters (p), tray (p), footer (p)
+    : EditorBase (p, designWidth, designHeight), proc (p), display (p),
+      leftGlass (display, backdropBehind()), rightGlass (display, backdropBehind()),
+      meters (p), tray (p), footer (p)
 {
     header.setProductName ("Master");
+    header.setLogoColour (st::Theme::get().silkMark);
+    for (auto* c : header.getChildren())
+        if (auto* b = dynamic_cast<st::IconButton*> (c); b != nullptr && b->getTooltip() == "Settings") b->setIcon (st::icons::Icon::gear);
     header.extendSettingsMenu = [this] (juce::PopupMenu& m)
     {
         const bool lock = proc.isGlobalLock();
@@ -14,9 +19,14 @@ StMasterEditor::StMasterEditor (StMasterProcessor& p)
     };
 
     auto& content = getContent();
-    for (juce::Component* c : { (juce::Component*) &display, (juce::Component*) &meters, (juce::Component*) &tray, (juce::Component*) &footer })
+    for (juce::Component* c : { (juce::Component*) &display, (juce::Component*) &leftGlass, (juce::Component*) &rightGlass,
+                                (juce::Component*) &meters, (juce::Component*) &tray, (juce::Component*) &footer })
         content.addAndMakeVisible (c);
-    tray.setBufferedToImage (true);
+    for (auto* glass : { &leftGlass, &rightGlass })
+    {
+        glass->setRadius (ControlTray::glassRadius);
+        glass->setBehindPainter ([this] (juce::Graphics& g) { display.paintScene (g); });
+    }
     footer.setBufferedToImage (true);
     header.setBufferedToImage (true);
     header.toFront (false);
@@ -33,6 +43,15 @@ StMasterEditor::StMasterEditor (StMasterProcessor& p)
     relayout();
 }
 
+std::function<void (juce::Graphics&, juce::Rectangle<int>)> StMasterEditor::backdropBehind()
+{
+    return [this] (juce::Graphics& g, juce::Rectangle<int>)
+    {
+        g.setOrigin (0, -displayY);   // the panes paint in the display's coordinates
+        paintBackground (g, { 0, 0, designWidth, designHeight });
+    };
+}
+
 StMasterEditor::~StMasterEditor()
 {
     getContent().removeMouseListener (this);
@@ -46,6 +65,7 @@ void StMasterEditor::onFrame (double dt)
 {
     display.tick (dt);
     meters.tick (dt);
+    tray.tick (dt);
     dim.setTarget (proc.apvts.getRawParameterValue (ids::bypass)->load() > 0.5f ? 1.0f : 0.0f);
     if (dim.tick (dt, 10.0f)) getContent().repaint (0, displayY, designWidth, designHeight - displayY - footerHeight);
     bool move = false;
@@ -68,7 +88,9 @@ void StMasterEditor::layout (juce::Rectangle<int>)
     const auto all = getContent().getLocalBounds();
     display.setBounds (0, displayY, designWidth, designHeight - displayY - footerHeight);
     placeMeters();
-    tray.setBounds (12, designHeight - footerHeight - ControlTray::height - 2, ControlTray::width, ControlTray::height);
+    tray.setBounds (0, designHeight - footerHeight - ControlTray::height, ControlTray::width, ControlTray::height);
+    leftGlass.setGlassBounds (ControlTray::getGlassBounds (0) + tray.getPosition());
+    rightGlass.setGlassBounds (ControlTray::getGlassBounds (1) + tray.getPosition());
     footer.setBounds (all.withTop (designHeight - footerHeight));
     placePopovers();
 }
@@ -83,10 +105,23 @@ void StMasterEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int> ar
         backdropScale = pixelScale;
         backdrop = juce::Image (juce::Image::RGB, juce::roundToInt ((float) full.getWidth() * pixelScale),
                                 juce::roundToInt ((float) full.getHeight() * pixelScale), false);
-        juce::Graphics bg (backdrop);
-        bg.addTransform (juce::AffineTransform::scale (pixelScale));
-        style::paintBackdrop (bg, full.toFloat());
+        {
+            juce::Graphics bg (backdrop);
+            bg.addTransform (juce::AffineTransform::scale (pixelScale));
+            style::paintBackdrop (bg, full.toFloat(), (float) headerHeight - 0.8f, (float) footerHeight);
+        }
+        // a trace of noise, so the long dark gradient shows no bands
+        juce::Random rng (0x5717);
+        juce::Image::BitmapData bd (backdrop, juce::Image::BitmapData::readWrite);
+        for (int y = 0; y < bd.height; ++y)
+            for (int x = 0; x < bd.width; ++x)
+            {
+                auto* p = bd.getPixelPointer (x, y);
+                const float n = rng.nextFloat() + rng.nextFloat() - 0.5f;
+                for (int c = 0; c < 3; ++c) p[c] = (juce::uint8) juce::jlimit (0, 255, (int) std::floor ((float) p[c] + n));
+            }
     }
+    g.setOpacity (1.0f);
     g.drawImage (backdrop, area.toFloat(), juce::RectanglePlacement::stretchToFit);
 }
 
@@ -110,6 +145,7 @@ void StMasterEditor::toggleDither()
 {
     if (dither != nullptr) { closePopover (true); return; }
     dither = std::make_unique<DitherPopover> (proc);
+    dither->setBufferedToImage (true);   // it stands still above the moving display
     dither->onClose = [this]
     {
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StMasterEditor> (this)] { if (safe != nullptr) safe->closePopover (true); });
@@ -125,6 +161,7 @@ void StMasterEditor::togglePenalty()
 {
     if (penalty != nullptr) { closePopover (false); return; }
     penalty = std::make_unique<PenaltyPopover> (proc);
+    penalty->setBufferedToImage (true);
     penalty->onClose = [this]
     {
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StMasterEditor> (this)] { if (safe != nullptr) safe->closePopover (false); });

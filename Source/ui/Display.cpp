@@ -61,7 +61,9 @@ void WaveDisplay::tick (double dt)
     if (std::abs (pos - before) > 1.0e-3 || fading || dragging) repaint();
 }
 
-void WaveDisplay::paint (juce::Graphics& g)
+void WaveDisplay::paint (juce::Graphics& g) { paintScene (g); }
+
+void WaveDisplay::paintScene (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
     const auto r = getPlot();

@@ -27,6 +27,9 @@ public:
     float dbToY (float db) const;
 
     void paint (juce::Graphics&) override;
+    /** What the display shows, for the blurred copy under frosted glass (st::FrostPane::setBehindPainter): same
+        coordinates as paint(), no children. Only what the clip region touches is drawn. */
+    void paintScene (juce::Graphics&);
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;

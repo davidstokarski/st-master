@@ -136,9 +136,9 @@ std::array<juce::String, 5> MeterPanel::readings() const
 {
     const auto& l = proc.getEngine().loudness;
     constexpr float none = dsp::LoudnessMeter::silence + 0.5f;
-    const float tp = l.getTruePeakDb(), li = l.getIntegrated(), st = l.getShortTerm();
+    const float tp = l.getTruePeakDb(), li = l.getIntegrated(), ls = l.getShortTerm();
     auto text = [] (bool known, float v) { return known ? juce::String (v, 1) : juce::String ("-"); };
-    return { text (li > none, li), text (st > none, st), text (tp > none, tp), text (li > none, l.getRange()), text (li > none && tp > none, tp - li) };
+    return { text (li > none, li), text (ls > none, ls), text (tp > none, tp), text (li > none, l.getRange()), text (li > none && tp > none, tp - li) };
 }
 
 void MeterPanel::repaintReadings()

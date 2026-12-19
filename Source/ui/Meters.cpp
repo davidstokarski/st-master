@@ -5,13 +5,37 @@ namespace stmaster
 
 namespace
 {
-    const char* readingNames[] = { "LUFS-I", "LUFS-S", "TRUE PEAK", "RANGE LU", "DYNAMICS DB" };
+    const char* readingNames[] = { "LUFS-I", "LUFS-S", "True peak", "Range LU", "Dynamics dB" };
     const char* readingTips[] = {
         "Integrated loudness of everything played since the last reset (what streaming services judge). Click to reset.",
         "Short-term loudness: the last 3 seconds. Click to reset all readings.",
         "Highest true (inter-sample) peak since the reset, in dBTP. Click to reset.",
         "Loudness range: how much the loudness moves between quiet and loud parts (LU). Click to reset.",
         "True peak minus integrated loudness: lower = denser, higher = more open and punchy. Click to reset." };
+
+    // The drawing, in design px
+    constexpr float corner = 16.0f;
+    constexpr float aboveZero = 33.6f, belowBars = 48.0f;          // the box around 0 dB and -48 dB
+    constexpr float firstMeter = 41.6f, meterStep = 44.8f;         // centres, from the box's left edge
+    constexpr float barWidth = 5.6f, barGap = 3.2f, barRadius = 2.8f;
+    constexpr float dividerX = 163.2f, openWidth = 320.0f;
+    constexpr float readingStep = 94.4f, readingWidth = 128.0f;
+    constexpr int shadowReach = 22;
+
+    juce::Colour chipFill() { const auto& t = st::Theme::get(); return t.bg1.interpolatedWith (t.bg2, 0.6f); }
+}
+
+void MeterPanel::PenaltyButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    const auto& t = st::Theme::get();
+    const auto r = getLocalBounds().toFloat().reduced (0.4f);
+    g.setColour (t.silkFaceTop.brighter (down ? 0.02f : (over ? 0.12f : 0.0f)).withAlpha (0.9f));
+    g.fillRoundedRectangle (r, 7.6f);
+    g.setColour (juce::Colours::white.withAlpha (over ? 0.22f : 0.13f));
+    g.drawRoundedRectangle (r, 7.6f, 0.8f);
+    g.setColour (over ? t.text : t.silkInk);
+    g.setFont (st::fonts::semibold (12.6f));
+    g.drawText (getButtonText(), r, juce::Justification::centred, false);
 }
 
 MeterPanel::MeterPanel (StMasterProcessor& p) : proc (p)
@@ -23,6 +47,7 @@ MeterPanel::MeterPanel (StMasterProcessor& p) : proc (p)
     penaltyButton.onClick = [this] { if (onPenalty) onPenalty(); };
     addAndMakeVisible (penaltyButton);
     setInterceptsMouseClicks (true, true);
+    setPaintingIsUnclipped (true);   // the shadow fades out beyond our edges
 }
 
 void MeterPanel::setLoudnessOpen (bool b, bool animate)
@@ -39,42 +64,37 @@ juce::Rectangle<float> MeterPanel::getPanelBox() const
     // from just above the display's 0 dB line (room for the readouts) to just below -48 dB (the captions)
     auto r = getLocalBounds().toFloat().removeFromRight (getPanelWidth());
     if (dbToY)
-    {
-        const float top = dbToY (0.0f) - (float) getY() - 40.0f, bottom = dbToY (-48.0f) - (float) getY() + 34.0f;
-        r = r.withTop (juce::jmax (0.0f, top)).withBottom (juce::jmin ((float) getHeight(), bottom));
-    }
+        r = r.withTop (juce::jmax (0.0f, dbToY (0.0f) - (float) getY() - aboveZero))
+             .withBottom (juce::jmin ((float) getHeight(), dbToY (-48.0f) - (float) getY() + belowBars));
     return r;
 }
 
 juce::Rectangle<float> MeterPanel::getTab() const
 {
     const auto box = getPanelBox();
-    const float y0 = dbToY ? dbToY (-25.5f) : box.getCentreY() - 40.0f, y1 = dbToY ? dbToY (-34.5f) : box.getCentreY() + 40.0f;
-    return { box.getX() - 15.0f, y0 - (float) getY(), 16.0f, y1 - y0 };
+    return { box.getX() - 14.4f, box.getY() + 251.2f, 14.4f, 73.6f };
 }
 
 juce::Rectangle<float> MeterPanel::meterArea (int index) const
 {
     const auto box = getPanelBox();
-    const float w = 36.0f, gap = 6.0f, x0 = box.getX() + 12.0f;
-    return { x0 + (float) index * (w + gap), box.getY() + 8.0f, w, box.getHeight() - 14.0f };
+    return { box.getX() + firstMeter + meterStep * ((float) index - 0.5f), box.getY() + 8.0f, meterStep, box.getHeight() - 14.0f };
 }
 
 juce::Rectangle<float> MeterPanel::readingArea (int index) const
 {
+    // laid out for the open width, so the column slides out from under the edge instead of stretching
     const auto box = getPanelBox();
-    auto col = juce::Rectangle<float> (box.getX() + metersWidth + 4.0f, box.getY() + 22.0f, loudnessWidth - 18.0f, box.getHeight() - 84.0f);
-    const float h = col.getHeight() / 5.0f;
-    return col.withHeight (h).translated (0.0f, h * (float) index);
+    const float centre = box.getX() + 0.5f * (dividerX + openWidth);
+    return { centre - 0.5f * readingWidth, box.getY() - 1.6f + readingStep * (float) index, readingWidth, readingStep };
 }
 
 void MeterPanel::resized()
 {
     const auto box = getPanelBox();
-    const float a = open.current;
-    penaltyButton.setBounds (juce::Rectangle<float> (box.getX() + metersWidth + 14.0f, box.getBottom() - 46.0f, loudnessWidth - 38.0f, 30.0f).toNearestInt());
-    penaltyButton.setAlpha (juce::jlimit (0.0f, 1.0f, (a - 0.5f) * 2.0f));
-    penaltyButton.setVisible (a > 0.5f);
+    penaltyButton.setBounds (juce::Rectangle<float> (box.getX() + 174.4f, box.getBottom() - 46.4f, 134.4f, 27.2f).toNearestInt());
+    penaltyButton.setAlpha (juce::jlimit (0.0f, 1.0f, (open.current - 0.5f) * 2.0f));
+    penaltyButton.setVisible (open.current > 0.5f);
 }
 
 void MeterPanel::updateLevel (Meter& m, const std::array<float, 2>& db, double dt, bool reduction)
@@ -102,6 +122,30 @@ void MeterPanel::updateLevel (Meter& m, const std::array<float, 2>& db, double d
     }
 }
 
+bool MeterPanel::looksDifferent (Meter& m) const
+{
+    auto px = [] (float db) { return juce::roundToInt (juce::jlimit (-48.5f, 0.5f, db) * 20.0f); };   // half a px on a 2x screen
+    const std::array<int, 6> now { px (m.bars[0].level), px (m.bars[1].level), px (m.bars[0].hold), px (m.bars[1].hold),
+                                   juce::roundToInt (m.maxDb * 10.0f), m.clipped ? 1 : 0 };
+    if (now == m.shown) return false;
+    m.shown = now;
+    return true;
+}
+
+std::array<juce::String, 5> MeterPanel::readings() const
+{
+    const auto& l = proc.getEngine().loudness;
+    constexpr float none = dsp::LoudnessMeter::silence + 0.5f;
+    const float tp = l.getTruePeakDb(), li = l.getIntegrated(), st = l.getShortTerm();
+    auto text = [] (bool known, float v) { return known ? juce::String (v, 1) : juce::String ("-"); };
+    return { text (li > none, li), text (st > none, st), text (tp > none, tp), text (li > none, l.getRange()), text (li > none && tp > none, tp - li) };
+}
+
+void MeterPanel::repaintReadings()
+{
+    if (open.current > 0.01f) repaint (getPanelBox().withTrimmedLeft (dividerX + 2.0f).withHeight (readingStep * 5.0f).getSmallestIntegerContainer());
+}
+
 void MeterPanel::tick (double dt)
 {
     auto toDb = [] (const st::MeterSource::Reading& r)
@@ -118,137 +162,193 @@ void MeterPanel::tick (double dt)
     {
         resized();
         if (onWidthChanged) onWidthChanged();
+        repaint();
     }
-    repaint();
+
+    Meter* meters[] = { &in, &gr, &out };
+    for (int i = 0; i < 3; ++i)
+        if (looksDifferent (*meters[i])) repaint (meterArea (i).getSmallestIntegerContainer());
+
+    const auto& l = proc.getEngine().loudness;
+    const float values[] = { l.getIntegrated(), l.getShortTerm(), l.getTruePeakDb(), l.getRange(), l.getTruePeakDb() - l.getIntegrated() };
+    std::array<int, 5> now {};
+    for (size_t i = 0; i < 5; ++i) now[i] = juce::roundToInt (values[i] * 100.0f);
+    bool lit = now != shownReadings;
+    shownReadings = now;
+    for (int i = 0; i < 5; ++i)
+    {
+        readingLit[(size_t) i].setTarget (i == hoverReading ? 1.0f : 0.0f);
+        lit |= readingLit[(size_t) i].tick (dt, 18.0f);
+    }
+    if (lit) repaintReadings();
+    tabLit.setTarget (hoverTab ? 1.0f : 0.0f);
+    if (tabLit.tick (dt, 18.0f)) repaint (getTab().expanded (2.0f).getSmallestIntegerContainer());
 }
 
 void MeterPanel::paintMeter (juce::Graphics& g, const Meter& m, juce::Rectangle<float> area, const juce::String& caption, bool reduction)
 {
+    if (! g.clipRegionIntersects (area.getSmallestIntegerContainer())) return;
     const auto& t = st::Theme::get();
-    const float top = dbToY ? dbToY (0.0f) - (float) getY() : area.getY() + 26.0f;
-    const float bottom = dbToY ? dbToY (-48.0f) - (float) getY() : area.getBottom() - 22.0f;
-    auto readout = juce::Rectangle<float> (area.getX(), top - 30.0f, area.getWidth(), 18.0f);
-    auto cap = juce::Rectangle<float> (area.getX(), bottom + 8.0f, area.getWidth(), 16.0f);
-    st::paint::caption (g, caption, cap, t.textDim, juce::Justification::centred, 10.5f);
+    const float top = dbToY ? dbToY (0.0f) - (float) getY() : area.getY() + 25.6f;
+    const float bottom = dbToY ? dbToY (-48.0f) - (float) getY() : area.getBottom() - 42.0f;
+    const float cx = area.getCentreX();
+    g.setFont (st::fonts::semibold (11.6f));
+    g.setColour (t.textFaint);
+    g.drawText (caption, juce::Rectangle<float> (area.getX(), bottom + 6.0f, area.getWidth(), 16.0f), juce::Justification::centred, false);
 
     // the held maximum on top (red when an output went over)
     const float shown = reduction ? (m.maxDb <= -0.05f ? m.maxDb : 0.0f) : m.maxDb;
-    g.setFont (st::fonts::semibold (12.5f));
-    g.setColour (! reduction && m.maxDb > 0.0f ? t.danger : t.text.withAlpha (0.92f));
-    g.drawText (! reduction && m.maxDb <= -99.0f ? juce::String ("-inf") : juce::String (shown, 1), readout.expanded (6.0f, 0.0f),
-                juce::Justification::centred, false);
+    g.setColour (reduction ? style::grColour() : (m.maxDb > 0.0f ? t.danger : t.silkInk));
+    g.drawText (! reduction && m.maxDb <= -99.0f ? juce::String ("-inf") : juce::String (shown, 1),
+                juce::Rectangle<float> (area.getX(), top - 22.8f, area.getWidth(), 16.0f), juce::Justification::centred, false);
 
-    auto bars = juce::Rectangle<float> (area.getX(), top, area.getWidth(), bottom - top);
-    const float bw = 7.0f, gap = 3.0f;
-    const float x0 = bars.getCentreX() - bw - gap * 0.5f;
-    auto yFor = [&] (float db) { return juce::jmap (juce::jlimit (-48.0f, 0.0f, db), -48.0f, 0.0f, bars.getBottom(), bars.getY()); };
+    auto yFor = [&] (float db) { return juce::jmap (juce::jlimit (-48.0f, 0.0f, db), -48.0f, 0.0f, bottom, top); };
+    // a short rounded dash, a hair wider than the bar
+    auto dash = [&] (juce::Rectangle<float> bar, float db, juce::Colour c)
+    {
+        g.setColour (c);
+        g.fillRoundedRectangle (bar.getX() - 0.7f, yFor (db) - 0.8f, bar.getWidth() + 1.4f, 1.6f, 0.8f);
+    };
 
     for (int c = 0; c < 2; ++c)
     {
-        auto bar = juce::Rectangle<float> (x0 + (float) c * (bw + gap), bars.getY(), bw, bars.getHeight());
-        g.setColour (t.bg0.withAlpha (0.75f));
-        g.fillRoundedRectangle (bar, 3.5f);
+        const auto bar = juce::Rectangle<float> (cx - 7.2f + (float) c * (barWidth + barGap), top, barWidth, bottom - top);
+        g.setColour (juce::Colours::black.withAlpha (0.42f));
+        g.fillRoundedRectangle (bar, barRadius);
         const auto& b = m.bars[(size_t) c];
+        const float y = yFor (b.level);
         if (reduction)
         {
-            const float y = yFor (b.level);
-            if (y > bar.getY() + 0.5f)
+            if (y > top + 0.4f)
             {
-                juce::ColourGradient grad (style::grColour(), 0.0f, bar.getY(), style::grColour2(), 0.0f, yFor (-12.0f), false);
-                g.setGradientFill (grad);
-                g.fillRoundedRectangle (bar.withBottom (y), 3.5f);
+                g.setColour (style::grColour());
+                g.fillRoundedRectangle (bar.withBottom (y), juce::jmin (barRadius, 0.5f * (y - top)));
             }
-            if (b.hold < -0.05f)
-            {
-                g.setColour (t.text.withAlpha (0.9f));
-                g.fillRect (bar.getX(), yFor (b.hold) - 1.0f, bw, 2.0f);
-            }
+            if (b.hold < -0.05f) dash (bar, b.hold, style::grColour());
         }
         else
         {
-            const float y = yFor (b.level);
-            if (y < bar.getBottom() - 0.5f)
+            if (y < bottom - 0.4f)
             {
-                juce::ColourGradient grad (style::waveBottom(), 0.0f, bar.getBottom(), style::waveTop(), 0.0f, bar.getY(), false);
-                g.setGradientFill (grad);
-                g.fillRoundedRectangle (bar.withTop (y), 3.5f);
+                g.setGradientFill (juce::ColourGradient (style::waveTop().interpolatedWith (juce::Colours::white, 0.4f).withAlpha (0.9f), 0.0f, top,
+                                                         style::waveBottom().withAlpha (0.4f), 0.0f, bottom, false));
+                g.fillRoundedRectangle (bar.withTop (y), juce::jmin (barRadius, 0.5f * (bottom - y)));
             }
-            if (b.hold > -47.5f)
-            {
-                g.setColour (b.hold > 0.0f ? t.danger : t.text.withAlpha (0.9f));
-                g.fillRect (bar.getX(), yFor (b.hold) - 1.0f, bw, 2.0f);
-            }
+            if (b.hold > -47.5f) dash (bar, b.hold, b.hold > 0.0f ? t.danger : t.curve);
         }
     }
     if (! reduction && m.clipped)
     {
         // the output clip light stays on until clicked
-        const auto led = juce::Rectangle<float> (bars.getWidth() - 12.0f, 4.0f).withCentre ({ bars.getCentreX(), bars.getY() - 7.0f });
-        g.setColour (t.danger.withAlpha (0.35f));
-        g.fillRoundedRectangle (led.expanded (2.0f), 3.0f);
+        const auto led = juce::Rectangle<float> (18.0f, 2.8f).withCentre ({ cx, top - 5.4f });
+        g.setColour (t.danger.withAlpha (0.3f));
+        g.fillRoundedRectangle (led.expanded (1.8f), 3.2f);
         g.setColour (t.danger);
-        g.fillRoundedRectangle (led, 2.0f);
+        g.fillRoundedRectangle (led, 1.4f);
+    }
+}
+
+void MeterPanel::paintGlass (juce::Graphics& g)
+{
+    const auto box = getPanelBox();
+    const auto area = box.expanded ((float) shadowReach).getSmallestIntegerContainer();
+    const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (glass.isNull() || box != glassBox || std::abs (scale - glassScale) > 0.001f)
+    {
+        glassBox = box;
+        glassScale = scale;
+        glass = juce::Image (juce::Image::ARGB, juce::roundToInt ((float) area.getWidth() * scale), juce::roundToInt ((float) area.getHeight() * scale), true);
+        juce::Graphics ig (glass);
+        ig.addTransform (juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY()).scaled (scale));
+
+        const auto& t = st::Theme::get();
+        juce::Path outline;
+        outline.addRoundedRectangle (box, corner);
+        {
+            juce::Graphics::ScopedSaveState s (ig);
+            juce::Path outside;
+            outside.addRectangle (area.toFloat());
+            outside.addPath (outline);
+            outside.setUsingNonZeroWinding (false);
+            ig.reduceClipRegion (outside);
+            st::paint::softShadow (ig, box.translated (0.0f, 4.0f), corner, 16.0f, 0.5f);
+        }
+        // smoke: a lighter top, darker towards the bottom
+        juce::ColourGradient tint (t.bg4.withAlpha (0.42f), 0.0f, box.getY(), t.bg0.withAlpha (0.74f), 0.0f, box.getBottom(), false);
+        tint.addColour (0.45, t.bg2.withAlpha (0.62f));
+        ig.setGradientFill (tint);
+        ig.fillPath (outline);
+        ig.setColour (t.bg0.interpolatedWith (t.bg1, 0.5f).withAlpha (0.3f));
+        ig.fillPath (outline);
+        juce::ColourGradient edge (juce::Colours::white.withAlpha (0.3f), 0.0f, box.getY(), juce::Colours::white.withAlpha (0.14f), 0.0f, box.getBottom(), false);
+        edge.addColour (0.3, juce::Colours::white.withAlpha (0.12f));
+        ig.setGradientFill (edge);
+        ig.drawRoundedRectangle (box.reduced (0.44f), corner - 0.44f, 0.88f);
+    }
+    g.setOpacity (1.0f);
+    g.drawImageTransformed (glass, juce::AffineTransform::scale (1.0f / glassScale).translated (area.getPosition().toFloat()));
+}
+
+void MeterPanel::paintTab (juce::Graphics& g)
+{
+    // opens / closes the loudness section, on the panel's left edge
+    const auto tab = getTab();
+    if (! g.clipRegionIntersects (tab.expanded (2.0f).getSmallestIntegerContainer())) return;
+    const auto& t = st::Theme::get();
+    juce::Graphics::ScopedSaveState s (g);
+    g.reduceClipRegion (tab.withTrimmedLeft (-2.0f).expanded (0.0f, 2.0f).getSmallestIntegerContainer());
+    juce::Path p;
+    p.addRoundedRectangle (tab.getX(), tab.getY(), tab.getWidth() + 10.0f, tab.getHeight(), 7.2f, 7.2f, true, false, true, false);
+    g.setColour (chipFill().brighter (0.1f * tabLit).withAlpha (0.9f));
+    g.fillPath (p);
+    g.setColour (juce::Colours::white.withAlpha (0.1f + 0.1f * tabLit));
+    g.strokePath (p, juce::PathStrokeType (0.8f));
+    st::icons::draw (g, isLoudnessOpen() ? st::icons::Icon::chevronRight : st::icons::Icon::chevronLeft,
+                     juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ tab.getX() + 8.8f, tab.getCentreY() }), t.silkInkQuiet.interpolatedWith (t.text, tabLit), 1.3f);
+}
+
+void MeterPanel::paintReadings (juce::Graphics& g)
+{
+    const float a = open.current;
+    const auto box = getPanelBox();
+    if (a <= 0.01f || ! g.clipRegionIntersects (box.withTrimmedLeft (dividerX - 1.0f).getSmallestIntegerContainer())) return;
+    const auto& t = st::Theme::get();
+    juce::Graphics::ScopedSaveState s (g);
+    g.reduceClipRegion (box.reduced (1.0f).toNearestInt());
+
+    const float divX = box.getX() + dividerX;
+    st::paint::fadedLine (g, { divX, box.getY() + 14.0f }, { divX, box.getBottom() - 14.0f }, juce::Colours::white.withAlpha (0.08f * a), 0.8f, 0.12f);
+
+    const auto values = readings();
+    const bool over = proc.getEngine().loudness.getTruePeakDb() > 0.0f;
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto r = readingArea (i);
+        if (readingLit[(size_t) i] > 0.01f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.05f * a * readingLit[(size_t) i]));
+            g.fillRoundedRectangle (r.withTrimmedTop (32.0f).withTrimmedBottom (4.0f), 9.0f);
+        }
+        g.setFont (st::fonts::medium (12.1f));
+        g.setColour (t.textDim.withAlpha (a));
+        g.drawText (readingNames[i], r.withTrimmedTop (39.4f).withHeight (16.0f), juce::Justification::centred, false);
+        g.setFont (st::fonts::semibold (23.2f));
+        g.setColour ((i == 2 && over ? t.danger : t.text).withAlpha (a));
+        g.drawText (values[(size_t) i], r.withTrimmedTop (53.0f).withHeight (28.0f), juce::Justification::centred, false);
+        if (i < 4)
+            st::paint::fadedLine (g, { r.getCentreX() - 60.0f, r.getBottom() }, { r.getCentreX() + 60.0f, r.getBottom() },
+                                  juce::Colours::white.withAlpha (0.07f * a), 0.8f, 0.15f);
     }
 }
 
 void MeterPanel::paint (juce::Graphics& g)
 {
-    const auto& t = st::Theme::get();
-    const auto box = getPanelBox();
-
-    // the tab that opens / closes the loudness section, on the panel's left edge
-    {
-        const auto tab = getTab();
-        juce::Path p;
-        p.addRoundedRectangle (tab.getX(), tab.getY(), tab.getWidth() + 10.0f, tab.getHeight(), 7.0f, 7.0f, true, false, true, false);
-        g.setColour (st::Theme::get().glassPanel.withMultipliedAlpha (hoverTab ? 1.0f : 0.85f));
-        g.fillPath (p);
-        g.setColour (juce::Colours::white.withAlpha (hoverTab ? 0.16f : 0.08f));
-        g.strokePath (p, juce::PathStrokeType (1.0f));
-        st::icons::draw (g, isLoudnessOpen() ? st::icons::Icon::chevronRight : st::icons::Icon::chevronLeft,
-                         tab.withSizeKeepingCentre (14.0f, 14.0f).translated (1.0f, 0.0f), hoverTab ? t.text : t.textDim, 1.6f);
-    }
-
-    style::paintGlass (g, box, 14.0f);
-
-    paintMeter (g, in, meterArea (0), "IN", false);
+    paintTab (g);
+    paintGlass (g);
+    paintMeter (g, in, meterArea (0), "In", false);
     paintMeter (g, gr, meterArea (1), "GR", true);
-    paintMeter (g, out, meterArea (2), "OUT", false);
-
-    const float a = open.current;
-    if (a > 0.01f)
-    {
-        g.saveState();
-        g.reduceClipRegion (box.reduced (1.0f).toNearestInt());
-        const float divX = box.getX() + metersWidth - 2.0f;
-        st::paint::fadedLine (g, { divX, box.getY() + 14.0f }, { divX, box.getBottom() - 14.0f }, juce::Colours::white.withAlpha (0.08f * a), 1.0f, 0.2f);
-
-        const auto& l = proc.getEngine().loudness;
-        auto fmt = [] (float v, int dec) { return v <= dsp::LoudnessMeter::silence + 0.5f ? juce::String ("-") : juce::String (v, dec); };
-        const float tp = l.getTruePeakDb(), li = l.getIntegrated();
-        const juce::String values[] = { fmt (li, 1), fmt (l.getShortTerm(), 1), fmt (tp, 1),
-                                        li <= dsp::LoudnessMeter::silence + 0.5f ? juce::String ("-") : juce::String (l.getRange(), 1),
-                                        (li <= dsp::LoudnessMeter::silence + 0.5f || tp <= dsp::LoudnessMeter::silence + 0.5f) ? juce::String ("-") : juce::String (tp - li, 1) };
-        for (int i = 0; i < 5; ++i)
-        {
-            const auto r = readingArea (i);
-            if (i == hoverReading)
-            {
-                g.setColour (juce::Colours::white.withAlpha (0.05f * a));
-                g.fillRoundedRectangle (r.reduced (4.0f, 4.0f), 8.0f);
-            }
-            auto rr = r.reduced (8.0f, 0.0f);
-            auto capRow = rr.removeFromTop (rr.getHeight() * 0.42f);
-            st::paint::caption (g, readingNames[i], capRow.withTrimmedTop (capRow.getHeight() - 16.0f), t.textDim.withAlpha (a), juce::Justification::centred, 10.5f);
-            g.setFont (st::fonts::semibold (24.0f));
-            g.setColour ((i == 2 && tp > 0.0f ? t.danger : t.text).withAlpha (a));
-            g.drawText (values[i], rr.withHeight (30.0f), juce::Justification::centred, false);
-            if (i < 4)
-                st::paint::fadedLine (g, { r.getX() + 10.0f, r.getBottom() }, { r.getRight() - 10.0f, r.getBottom() },
-                                      juce::Colours::white.withAlpha (0.07f * a), 1.0f, 0.3f);
-        }
-        g.restoreState();
-    }
+    paintMeter (g, out, meterArea (2), "Out", false);
+    paintReadings (g);
 }
 
 bool MeterPanel::hitTest (int x, int y)
@@ -263,14 +363,14 @@ void MeterPanel::mouseMove (const juce::MouseEvent& e)
     int reading = -1;
     if (open.current > 0.9f)
         for (int i = 0; i < 5; ++i) if (readingArea (i).contains (e.position)) reading = i;
-    if (tab != hoverTab || reading != hoverReading) { hoverTab = tab; hoverReading = reading; repaint(); }
+    if (tab != hoverTab || reading != hoverReading) { hoverTab = tab; hoverReading = reading; }   // tick() eases to it
 
     juce::String tip;
     if (tab) tip = isLoudnessOpen() ? "Hide the loudness readings" : "Show the loudness readings";
     else if (reading >= 0) tip = readingTips[reading];
-    else if (meterArea (0).contains (e.position)) tip = "IN: peak level after the input gain (the number is the highest peak). Click to reset.";
-    else if (meterArea (1).contains (e.position)) tip = "GR: gain reduction per channel, white ticks mark the deepest recent reduction. Click to reset.";
-    else if (meterArea (2).contains (e.position)) tip = "OUT: the final output peak; the red light stays on after an over until you click.";
+    else if (meterArea (0).contains (e.position)) tip = "In: peak level after the input gain (the number is the highest peak). Click to reset.";
+    else if (meterArea (1).contains (e.position)) tip = "GR: gain reduction per channel, the dashes mark the deepest recent reduction. Click to reset.";
+    else if (meterArea (2).contains (e.position)) tip = "Out: the final output peak; the red light stays on after an over until you click.";
     setTooltip (tip);
     setMouseCursor (tab || reading >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
@@ -279,7 +379,6 @@ void MeterPanel::mouseExit (const juce::MouseEvent&)
 {
     hoverTab = false;
     hoverReading = -1;
-    repaint();
 }
 
 void MeterPanel::mouseDown (const juce::MouseEvent& e)

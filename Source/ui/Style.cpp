@@ -63,21 +63,6 @@ void paintBackdrop (juce::Graphics& g, juce::Rectangle<float> r, float headerHei
     g.fillRect (r.getX(), bottom, r.getWidth(), 0.8f);
 }
 
-void paintGlass (juce::Graphics& g, juce::Rectangle<float> box, float radius, float opacity)
-{
-    const auto& t = st::Theme::get();
-    st::paint::softShadow (g, box, radius, 14.0f, 0.5f * opacity);
-    juce::ColourGradient tint (t.silkCap.brighter (0.06f).withAlpha (0.6f * opacity), 0.0f, box.getY(), t.bg0.withAlpha (0.82f * opacity), 0.0f, box.getBottom(), false);
-    tint.addColour (0.45, t.bg1.interpolatedWith (t.bg2, 0.6f).withAlpha (0.73f * opacity));
-    g.setGradientFill (tint);
-    g.fillRoundedRectangle (box, radius);
-
-    juce::ColourGradient edge (juce::Colours::white.withAlpha (0.3f * opacity), 0.0f, box.getY(), juce::Colours::white.withAlpha (0.14f * opacity), 0.0f, box.getBottom(), false);
-    edge.addColour (0.3, juce::Colours::white.withAlpha (0.12f * opacity));
-    g.setGradientFill (edge);
-    g.drawRoundedRectangle (box.reduced (0.45f), radius - 0.45f, 0.9f);
-}
-
 void strokeArc (juce::Graphics& g, juce::Point<float> c, float radius, float from, float to, float width)
 {
     if (to < from) std::swap (from, to);

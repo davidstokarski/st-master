@@ -78,7 +78,7 @@ void StMasterEditor::placeMeters()
 {
     const int h = designHeight - displayY - footerHeight - 2 * panelMargin + 4;
     const int w = (int) (MeterPanel::metersWidth + MeterPanel::loudnessWidth) + 20;
-    meters.setBounds (designWidth - panelMargin - w, displayY + panelMargin - 4, w, h);
+    meters.setBounds (designWidth - panelMargin - 1 - w, displayY + panelMargin - 4, w, h);
     const float boxLeft = (float) meters.getX() + meters.getPanelBox().getX();
     display.setPlotRight (boxLeft - 20.0f);
 }

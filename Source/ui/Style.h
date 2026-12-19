@@ -12,9 +12,6 @@ void applyTheme();
 /** The whole window behind everything: neutral graphite, lighter at the top, with the header and footer strips. */
 void paintBackdrop (juce::Graphics&, juce::Rectangle<float> window, float headerHeight, float footerHeight);
 
-/** A sheet of smoked glass that does not blur (meter panel): soft shadow, dark tint, edge lit from above. */
-void paintGlass (juce::Graphics&, juce::Rectangle<float> box, float radius = 16.0f, float opacity = 1.0f);
-
 /** Face of a knob on glass: dark, with a thin outline that is open at the bottom. `lift` lightens it (hover, drag). */
 void paintKnobFace (juce::Graphics&, juce::Point<float> centre, float radius, float lift = 0.0f);
 

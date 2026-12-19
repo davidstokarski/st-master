@@ -1,7 +1,8 @@
 // ST Master whole-plugin tests: the ceiling at every setting, true peak, latency, Delta / bypass nulls, 1:1, stereo
-// links, oversampling, dither, loudness (BS.1770 / EBU Tech 3342), processor stress, state, presets, and editor
-// snapshots (--snapshot <dir>). --render <in.wav> <out.wav> [id=value ...] renders a file (latency compensated), for
-// comparing measurements with other processors. --usecases <dir> [scene ...] renders the website videos.
+// links, oversampling, dither, loudness (BS.1770 / EBU Tech 3342), processor stress, state, presets, sessions of released
+// versions (StateCompat.cpp; alone with --state-compat), and editor snapshots (--snapshot <dir>).
+// --render <in.wav> <out.wav> [id=value ...] renders a file (latency compensated), for comparing measurements with other
+// processors. --usecases <dir> [scene ...] renders the website videos.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
@@ -608,6 +609,8 @@ static int render (const juce::StringArray& args)
     return 0;
 }
 
+int runStateCompat (int& numChecks);   // StateCompat.cpp
+
 static int runTests()
 {
     testCeiling();
@@ -620,6 +623,10 @@ static int runTests()
     testDither();
     testLoudness();
     testStress();
+    {
+        int checks = 0;
+        failures += runStateCompat (checks);
+    }
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }
@@ -634,5 +641,10 @@ int main (int argc, char** argv)
     if (args.contains ("--usecases")) return runUseCaseVideos (argc, argv);
     juce::ScopedJuceInitialiser_GUI gui;
     if (args.contains ("--render")) return render (args);
+    if (args.contains ("--state-compat"))
+    {
+        int checks = 0;
+        return runStateCompat (checks) == 0 ? 0 : 1;
+    }
     return runTests();
 }

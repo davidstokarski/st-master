@@ -141,6 +141,7 @@ private:
     void paintThreshold (juce::Graphics&);
     void paintReadout (juce::Graphics&);
     juce::Rectangle<float> readoutBounds() const;
+    juce::Rectangle<int> entryBounds() const { return readoutBounds().reduced (8.0f, 2.0f).toNearestInt(); }
     juce::Rectangle<float> deltaBounds() const;
     bool overLine (juce::Point<float>) const;
     void beginThresholdDrag (float y);

@@ -547,6 +547,7 @@ void WaveDisplay::tick (double dt)
     const float th = threshold();
     changed |= ! juce::exactlyEqual (th, shownThreshold);
     shownThreshold = th;
+    if (entry != nullptr) entry->setBounds (entryBounds());
     if (changed) repaintPlot();
 }
 
@@ -827,7 +828,7 @@ void WaveDisplay::showEntry()
     entry->setText (juce::String (threshold(), 2), false);
     entry->selectAll();
     addAndMakeVisible (*entry);
-    entry->setBounds (readoutBounds().reduced (8.0f, 2.0f).toNearestInt());
+    entry->setBounds (entryBounds());
     entry->grabKeyboardFocus();
     auto commit = [this]
     {

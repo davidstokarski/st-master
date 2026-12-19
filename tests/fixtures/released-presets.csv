@@ -1,0 +1,76 @@
+index,name,category,param,plain
+0,"Init","Factory",,
+1,"Init","Basics",,
+2,"Balanced Master","Master",threshold,-3
+3,"Loud & Punchy","Master",balance,72
+3,"Loud & Punchy","Master",release,0.119999997
+3,"Loud & Punchy","Master",threshold,-5
+4,"Open & Transparent","Master",balance,30
+4,"Open & Transparent","Master",link_lock,0
+4,"Open & Transparent","Master",release,0.25
+4,"Open & Transparent","Master",smooth,0.25
+4,"Open & Transparent","Master",sustain_link,60
+4,"Open & Transparent","Master",threshold,-2
+4,"Open & Transparent","Master",transient_link,20
+5,"Dense Modern","Master",balance,62
+5,"Dense Modern","Master",release,0.100000001
+5,"Dense Modern","Master",sustain_link,50
+5,"Dense Modern","Master",threshold,-7
+5,"Dense Modern","Master",transient_link,50
+6,"Heavy Guitars","Master",balance,80
+6,"Heavy Guitars","Master",release,0.119999997
+6,"Heavy Guitars","Master",smooth,0.119999997
+6,"Heavy Guitars","Master",threshold,-6
+7,"Bass-Heavy Club","Master",balance,40
+7,"Bass-Heavy Club","Master",link_lock,0
+7,"Bass-Heavy Club","Master",release,0.349999994
+7,"Bass-Heavy Club","Master",sustain_link,80
+7,"Bass-Heavy Club","Master",threshold,-5
+7,"Bass-Heavy Club","Master",transient_link,30
+8,"Acoustic & Jazz","Master",balance,12
+8,"Acoustic & Jazz","Master",release,0.400000006
+8,"Acoustic & Jazz","Master",smooth,0.400000006
+8,"Acoustic & Jazz","Master",sustain_link,100
+8,"Acoustic & Jazz","Master",threshold,-1.5
+8,"Acoustic & Jazz","Master",transient_link,100
+9,"Pure Limiter","Master",balance,0
+9,"Pure Limiter","Master",release,0.300000012
+9,"Pure Limiter","Master",sustain_link,100
+9,"Pure Limiter","Master",threshold,-3
+9,"Pure Limiter","Master",transient_link,100
+10,"Pure Clipper","Master",balance,100
+10,"Pure Clipper","Master",threshold,-2
+11,"Soft Clipper","Master",balance,100
+11,"Soft Clipper","Master",smooth,0.899999976
+11,"Soft Clipper","Master",threshold,-3
+12,"Drum Bus Peak Trim","Bus",balance,90
+12,"Drum Bus Peak Trim","Bus",threshold,-3
+12,"Drum Bus Peak Trim","Bus",unity_gain,1
+13,"Snare Tamer","Bus",balance,65
+13,"Snare Tamer","Bus",smooth,0.200000003
+13,"Snare Tamer","Bus",threshold,-4
+13,"Snare Tamer","Bus",unity_gain,1
+14,"Vocal Peak Catcher","Bus",balance,20
+14,"Vocal Peak Catcher","Bus",release,0.400000006
+14,"Vocal Peak Catcher","Bus",smooth,0.5
+14,"Vocal Peak Catcher","Bus",threshold,-4
+14,"Vocal Peak Catcher","Bus",unity_gain,1
+15,"Bus Safety Ceiling","Bus",balance,0
+15,"Bus Safety Ceiling","Bus",sustain_link,100
+15,"Bus Safety Ceiling","Bus",threshold,-1
+15,"Bus Safety Ceiling","Bus",transient_link,100
+15,"Bus Safety Ceiling","Bus",unity_gain,1
+16,"Streaming -1 dBTP","Delivery",dither,5
+16,"Streaming -1 dBTP","Delivery",output,-1
+16,"Streaming -1 dBTP","Delivery",oversampling,2
+16,"Streaming -1 dBTP","Delivery",threshold,-4
+16,"Streaming -1 dBTP","Delivery",true_peak,1
+17,"CD 16-bit","Delivery",dither,1
+17,"CD 16-bit","Delivery",noise_shaping,2
+17,"CD 16-bit","Delivery",output,-0.300000012
+17,"CD 16-bit","Delivery",threshold,-4
+17,"CD 16-bit","Delivery",true_peak,1
+18,"Broadcast R128","Delivery",balance,25
+18,"Broadcast R128","Delivery",output,-1
+18,"Broadcast R128","Delivery",threshold,-2
+18,"Broadcast R128","Delivery",true_peak,1

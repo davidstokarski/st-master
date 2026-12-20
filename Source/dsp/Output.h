@@ -50,7 +50,7 @@ public:
     void process (float* const* io, int numChannels, int n, int bits, Shaping, float ceiling) noexcept;
 
 private:
-    struct Channel { std::array<float, 12> err {}; int pos = 0; };
+    struct Channel { std::array<float, 24> err {}; int pos = 0; };
     std::array<Channel, 2> ch;
     uint32_t rng = 0x9e3779b9u;
     int silentFor = 0, silenceLimit = 24000;

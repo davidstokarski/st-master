@@ -44,10 +44,11 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
 
     prepared = true;
     updateLatency();
-    setSettings (settings);
+    applySettings();
     // start at the settings, not at zero (no fade-in when playback starts)
     for (auto* sm : { &inGain, &makeup, &bypassAmount, &deltaAmount }) sm->setCurrentAndTarget (sm->getTarget());
-    preview.setCurrentAndTarget (juce::Decibels::decibelsToGain (previewDb.load()));
+    previewSeen = previewDb.load();
+    preview.setCurrentAndTarget (juce::Decibels::decibelsToGain (previewSeen));
     reset();
 }
 
@@ -89,13 +90,21 @@ void Engine::updateLatency() noexcept
 
 void Engine::setSettings (const EngineSettings& s) noexcept
 {
+    if (s == settings) return;   // called for every chunk
     if (s.dcFilter && ! settings.dcFilter) dc.reset();
     settings = s;
+    applySettings();
+}
+
+void Engine::applySettings() noexcept
+{
+    const auto& s = settings;
     hybrid.setSettings (s.hybrid);
     inGain.setTarget (juce::Decibels::decibelsToGain (s.inputDb));
     const float t = juce::Decibels::decibelsToGain (s.hybrid.thresholdDb);
     const float out = juce::Decibels::decibelsToGain (s.outputDb);
     makeup.setTarget ((s.unityGain ? 1.0f : 1.0f / t) * out);
+    ceiling = (s.unityGain ? t : 1.0f) * out;
     bypassAmount.setTarget (s.bypass ? 1.0f : 0.0f);
     deltaAmount.setTarget (s.delta ? 1.0f : 0.0f);
 }
@@ -120,11 +129,23 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     const auto& s = settings;
 
     // 1) input gain, IN meter, DC filter
-    for (int i = 0; i < n; ++i)
+    const auto scale = [n, nc] (st::dsp::LinearSmoother& gain, std::initializer_list<juce::AudioBuffer<float>*> buffers)
     {
-        const float g = inGain.getNext();
-        for (int c = 0; c < nc; ++c) main.getWritePointer (c)[i] *= g;
-    }
+        if (gain.isSmoothing())
+            for (int i = 0; i < n; ++i)
+            {
+                const float g = gain.getNext();
+                for (auto* b : buffers) for (int c = 0; c < nc; ++c) b->getWritePointer (c)[i] *= g;
+            }
+        else if (const float g = gain.getCurrent(); ! juce::exactlyEqual (g, 1.0f))
+            for (auto* b : buffers)
+                for (int c = 0; c < nc; ++c)
+                {
+                    float* x = b->getWritePointer (c);
+                    for (int i = 0; i < n; ++i) x[i] *= g;
+                }
+    };
+    scale (inGain, { &main });
     if (inputMeter != nullptr) inputMeter->push (main.getArrayOfReadPointers(), nc, n);
     if (s.dcFilter) dc.process (main, n);
 
@@ -171,17 +192,12 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     }
 
     // 4) make-up and Out, then the ceiling guard
-    for (int i = 0; i < n; ++i)
-    {
-        const float g = makeup.getNext();
-        for (int c = 0; c < nc; ++c) { main.getWritePointer (c)[i] *= g; deltaBuf.getWritePointer (c)[i] *= g; }
-    }
-    const float t = juce::Decibels::decibelsToGain (s.hybrid.thresholdDb);
-    const float ceiling = (s.unityGain ? t : 1.0f) * juce::Decibels::decibelsToGain (s.outputDb);
+    scale (makeup, { &main, &deltaBuf });
     float guardGain[2] = { 1.0f, 1.0f };
     guard.process (main.getArrayOfWritePointers(), deltaBuf.getArrayOfWritePointers(), nc, n, ceiling, s.truePeak, ! ext, guardGain);
 
     // 5) Delta, dither, bypass (dry aligned to the end), preview
+    if (deltaAmount.isSmoothing() || deltaAmount.getCurrent() > 0.0f)
     for (int i = 0; i < n; ++i)
     {
         const float d = deltaAmount.getNext();
@@ -195,6 +211,7 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     dither.process (main.getArrayOfWritePointers(), nc, n, s.ditherBits, s.shaping, s.delta ? 1.0f : ceiling);
 
     deltaDelay.process (dry, n);
+    if (bypassAmount.isSmoothing() || bypassAmount.getCurrent() > 0.0f)
     for (int i = 0; i < n; ++i)
     {
         const float b = bypassAmount.getNext();
@@ -208,7 +225,11 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
 
     if (! s.bypass) loudness.push (main.getArrayOfReadPointers(), nc, n);
 
-    preview.setTarget (juce::Decibels::decibelsToGain (previewDb.load (std::memory_order_relaxed)));
+    if (const float db = previewDb.load (std::memory_order_relaxed); ! juce::exactlyEqual (db, previewSeen))
+    {
+        previewSeen = db;
+        preview.setTarget (juce::Decibels::decibelsToGain (db));
+    }
     if (preview.isSmoothing() || std::abs (preview.getCurrent() - 1.0f) > 1.0e-6f)
         for (int i = 0; i < n; ++i)
         {
@@ -226,18 +247,21 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     }
     if (nc == 1) pushGr (1, grDb);
 
-    for (int i = 0; i < n; ++i)
+    for (int done = 0; done < n;)
     {
+        const int num = juce::jmin (n - done, frameLength - frameCount);
         for (int c = 0; c < nc; ++c)
         {
-            frameIn = juce::jmax (frameIn, std::abs (dry.getReadPointer (c)[i]));
-            frameOut = juce::jmax (frameOut, std::abs (main.getReadPointer (c)[i]));
+            frameIn = juce::jmax (frameIn, st::dsp::peakOf (dry.getReadPointer (c) + done, num));
+            frameOut = juce::jmax (frameOut, st::dsp::peakOf (main.getReadPointer (c) + done, num));
         }
         frameGr = juce::jmin (frameGr, grDb);
-        if (++frameCount >= frameLength)
+        done += num;
+        frameCount += num;
+        if (frameCount >= frameLength)
         {
-            history.push ({ juce::Decibels::gainToDecibels (frameIn, -120.0f), juce::Decibels::gainToDecibels (frameOut, -120.0f), frameGr,
-                            juce::Decibels::gainToDecibels (frameIn, -120.0f) });
+            const float in = juce::Decibels::gainToDecibels (frameIn, -120.0f);
+            history.push ({ in, juce::Decibels::gainToDecibels (frameOut, -120.0f), frameGr, in });
             frameCount = 0;
             frameIn = frameOut = 0.0f;
             frameGr = 0.0f;

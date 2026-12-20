@@ -12,6 +12,8 @@ struct HybridSettings
     float releaseMs = 0.16f;    // limiter release
     float transientLink = 0.0f; // 0..1, stereo link of the limiter's fast part
     float sustainLink = 0.0f;   // 0..1, stereo link of the limiter's slow part
+
+    ST_EQUAL_IF_ALL_MEMBERS_ARE (HybridSettings)
 };
 
 /** ST Master's dynamics core: a clip-to-limit blend (one Balance control) that holds every sample at or below the
@@ -64,6 +66,9 @@ public:
     static float clipShare (float balance) noexcept { return juce::jlimit (0.0f, 1.0f, (balance - 0.5f) / 0.5f); }
 
 private:
+    static constexpr int kPiece = 256;   // samples worked on at once
+    void processPiece (float* const* main, const float* const* key, int numChannels, int n, float* minGain) noexcept;
+
     struct Channel
     {
         SlidingMin limHold, finalHold;

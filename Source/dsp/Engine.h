@@ -19,6 +19,8 @@ struct EngineSettings
     Dither::Shaping shaping = Dither::Shaping::none;
     bool external = false;      // detect on the side-chain input
     bool bypass = false;
+
+    ST_EQUAL_IF_ALL_MEMBERS_ARE (EngineSettings)
 };
 
 /** ST Master's whole signal path, independent of AudioProcessor (offline testable):
@@ -80,6 +82,10 @@ private:
     // history frame accumulation (~2.5 ms frames)
     int frameLength = 120, frameCount = 0;
     float frameIn = 0.0f, frameOut = 0.0f, frameGr = 0.0f;
+
+    void applySettings() noexcept;
+    float ceiling = 1.0f;              // what the guard holds the output to
+    float previewSeen = 0.0f;          // the preview gain's dB value the smoother has been told
 
     void updateLatency() noexcept;
     void pushGr (int c, float db) noexcept;

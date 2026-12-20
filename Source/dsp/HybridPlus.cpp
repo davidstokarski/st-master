@@ -68,56 +68,134 @@ void HybridPlus::process (float* const* main, const float* const* key, int numCh
 {
     const int nc = juce::jlimit (1, channels, numChannels);
     for (int c = 0; c < nc; ++c) minGain[c] = 1.0f;
-
-    float limDb[2] = { 0.0f, 0.0f }, sus[2] = { 0.0f, 0.0f }, fast[2] = { 0.0f, 0.0f };
-
-    for (int i = 0; i < n; ++i)
+    for (int done = 0; done < n; done += kPiece)
     {
-        // 1) limiter gain reduction (dB, <= 0), per channel
-        for (int c = 0; c < nc; ++c)
+        float* m[2] = { main[0] + done, nc > 1 ? main[1] + done : nullptr };
+        const float* k[2] = { key[0] + done, nc > 1 ? key[1] + done : nullptr };
+        processPiece (m, k, nc, juce::jmin ((int) kPiece, n - done), minGain);
+    }
+}
+
+/** Step by step over the piece, so that everything but the filters runs over several samples at once. */
+void HybridPlus::processPiece (float* const* main, const float* const* key, int nc, int n, float* minGain) noexcept
+{
+    float dip[2][kPiece], gain[2][kPiece];
+
+    // 1) limiter gain reduction (dB, <= 0), per channel
+    for (int c = 0; c < nc; ++c)
+    {
+        auto& s = ch[(size_t) c];
+        const float* k = key[c];
+        float* req = dip[c];
+        const float coef = lpCoef, mix = blend, t = tLin;
+        float lp = s.lp;
+        for (int i = 0; i < n; ++i)
         {
-            auto& s = ch[(size_t) c];
-            const float k = key[c][i];
-            s.lp += lpCoef * (k - s.lp);
-            const float det = std::abs (k + blend * (s.lp - k));
-            const float req = (det > tLin && limShare > 0.0f) ? (tDb - fastGainToDb (det)) * limShare : 0.0f;
-
-            const float held = s.limHold.push (req, limW + 1);
-            const float avg = s.limAvg.push (held);
-            s.env = avg < s.env ? avg : s.env + (avg - s.env) * relCoef;
-
-            // split into a slow floor (sustain) and what dips below it (transients)
-            s.sustain += (s.env - s.sustain) * susCoef;
-            sus[c] = juce::jmax (s.env, s.sustain);
-            fast[c] = s.env - sus[c];
+            lp += coef * (k[i] - lp);
+            req[i] = lp;
         }
+        s.lp = lp;
+        for (int i = 0; i < n; ++i) req[i] = std::abs (k[i] + mix * (req[i] - k[i]));
 
-        // 2) stereo link per part (towards the deeper reduction, so the ceiling stays safe)
+        if (limShare > 0.0f && st::dsp::peakOf (req, n) > t)
+        {
+            const float db = tDb, share = limShare;
+            for (int i = 0; i < n; ++i)
+            {
+                const float over = (db - fastGainToDb (req[i])) * share;
+                req[i] = req[i] > t ? over : 0.0f;
+            }
+        }
+        else std::fill (req, req + n, 0.0f);
+
+        s.limHold.process (req, req, n, limW + 1);
+        s.limAvg.process (req, req, n);
+    }
+
+    // the release, split into a slow floor (sustain) and what dips below it (transients), and
+    // 2) stereo link per part (towards the deeper reduction, so the ceiling stays safe)
+    {
+        const float rel = relCoef, slow = susCoef;
         if (nc == 2)
         {
-            const float sMin = juce::jmin (sus[0], sus[1]), fMin = juce::jmin (fast[0], fast[1]);
-            for (int c = 0; c < 2; ++c)
-                limDb[c] = sus[c] + linkS * (sMin - sus[c]) + fast[c] + linkT * (fMin - fast[c]);
+            auto& s0 = ch[0];
+            auto& s1 = ch[1];
+            float env0 = s0.env, env1 = s1.env, sustain0 = s0.sustain, sustain1 = s1.sustain;
+            float sus[2][kPiece], fast[2][kPiece];
+            for (int i = 0; i < n; ++i)
+            {
+                const float avg0 = dip[0][i], avg1 = dip[1][i];
+                env0 = avg0 < env0 ? avg0 : env0 + (avg0 - env0) * rel;
+                env1 = avg1 < env1 ? avg1 : env1 + (avg1 - env1) * rel;
+                sustain0 += (env0 - sustain0) * slow;
+                sustain1 += (env1 - sustain1) * slow;
+                const float a = env0 < sustain0 ? sustain0 : env0, b = env1 < sustain1 ? sustain1 : env1;
+                sus[0][i] = a;  fast[0][i] = env0 - a;
+                sus[1][i] = b;  fast[1][i] = env1 - b;
+            }
+            s0.env = env0; s1.env = env1; s0.sustain = sustain0; s1.sustain = sustain1;
+
+            const float ls = linkS, lt = linkT;
+            for (int i = 0; i < n; ++i)
+            {
+                const float a = sus[0][i], b = sus[1][i], p = fast[0][i], q = fast[1][i];
+                const float sMin = b < a ? b : a, fMin = q < p ? q : p;
+                dip[0][i] = a + ls * (sMin - a) + p + lt * (fMin - p);
+                dip[1][i] = b + ls * (sMin - b) + q + lt * (fMin - q);
+            }
         }
         else
         {
-            limDb[0] = sus[0] + fast[0];
+            auto& s = ch[0];
+            float env = s.env, sustain = s.sustain;
+            for (int i = 0; i < n; ++i)
+            {
+                const float avg = dip[0][i];
+                env = avg < env ? avg : env + (avg - env) * rel;
+                sustain += (env - sustain) * slow;
+                const float a = env < sustain ? sustain : env;
+                dip[0][i] = a + (env - a);
+            }
+            s.env = env; s.sustain = sustain;
         }
+    }
 
-        // 3) clip what is left, 4) smooth the total over the Smooth window, apply to the delayed signal
-        for (int c = 0; c < nc; ++c)
+    // 3) clip what is left, 4) smooth the total over the Smooth window, apply to the delayed signal
+    for (int c = 0; c < nc; ++c)
+    {
+        auto& s = ch[(size_t) c];
+        float* gl = dip[c];
+        bool reduces = false;
+        for (int i = 0; i < n; ++i) reduces |= gl[i] < -1.0e-6f;
+        if (reduces)
+            for (int i = 0; i < n; ++i)
+            {
+                const float g = fastDbToGain (gl[i]);
+                gl[i] = gl[i] < -1.0e-6f ? g : 1.0f;
+            }
+        else std::fill (gl, gl + n, 1.0f);
+
+        float* g = gain[c];
+        s.keyDelay.process (key[c], g, n);
+        const float t = tLin;
+        for (int i = 0; i < n; ++i)
         {
-            auto& s = ch[(size_t) c];
-            const float gl = limDb[c] < -1.0e-6f ? fastDbToGain (limDb[c]) : 1.0f;
-            const float kd = std::abs (s.keyDelay.push (key[c][i])) * gl;
-            const float total = kd > tLin ? gl * (tLin / kd) : gl;
-
-            const float held = s.finalHold.push (total, smoothW + 1);
-            const float g = s.gainDelay.push (s.finalAvg.push (held));
-            const float x = s.mainDelay.push (main[c][i]);
-            main[c][i] = x * g;
-            minGain[c] = juce::jmin (minGain[c], g);
+            const float kd = std::abs (g[i]) * gl[i];
+            const float clipped = gl[i] * (t / kd);
+            g[i] = kd > t ? clipped : gl[i];
         }
+        s.finalHold.process (g, g, n, smoothW + 1);
+        s.finalAvg.process (g, g, n);
+        s.gainDelay.process (g, g, n);
+        s.mainDelay.process (main[c], main[c], n);
+        float least = minGain[c];
+        float* x = main[c];
+        for (int i = 0; i < n; ++i)
+        {
+            x[i] = x[i] * g[i];
+            least = g[i] < least ? g[i] : least;
+        }
+        minGain[c] = least;
     }
 }
 

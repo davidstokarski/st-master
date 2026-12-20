@@ -54,15 +54,45 @@ void LoudnessMeter::push (const float* const* io, int numChannels, int n) noexce
         blockPeak = 0.0f;
     }
     const int nc = juce::jlimit (1, channels, numChannels);
-    for (int i = 0; i < n; ++i)
+    for (int done = 0; done < n;)
     {
+        const int num = juce::jmin (n - done, blockLength - inBlock, 64);
+
+        // both weighting filters on both channels, side by side
+        {
+            using namespace st::dsp;
+            const auto& f = shelf;
+            const auto& h = highPass;
+            const Double2 b0 = pair (f.b0), b1 = pair (f.b1), b2 = pair (f.b2), a1 = pair (f.a1), a2 = pair (f.a2);
+            const Double2 hb1 = pair (h.b1), ha1 = pair (h.a1), ha2 = pair (h.a2);   // b0 and b2 are 1
+            Double2 z1 = pair (f.z1[0], f.z1[1]), z2 = pair (f.z2[0], f.z2[1]), hz1 = pair (h.z1[0], h.z1[1]), hz2 = pair (h.z2[0], h.z2[1]);
+            Double2 power = pair (0.0);
+            const float* l = io[0] + done;
+            const float* r = nc > 1 ? io[1] + done : nullptr;
+            for (int i = 0; i < num; ++i)
+            {
+                const Double2 x = pair ((double) l[i], r != nullptr ? (double) r[i] : 0.0);
+                const Double2 y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                const Double2 w = y + hz1;
+                hz1 = hb1 * y - ha1 * w + hz2;
+                hz2 = y - ha2 * w;
+                power += w * w;
+            }
+            shelf.z1 = { first (z1), second (z1) };      shelf.z2 = { first (z2), second (z2) };
+            highPass.z1 = { first (hz1), second (hz1) }; highPass.z2 = { first (hz2), second (hz2) };
+            sum += first (power) + second (power);
+        }
         for (int c = 0; c < nc; ++c)
         {
-            const double y = highPass.process (c, shelf.process (c, (double) io[c][i]));
-            sum += y * y;
-            blockPeak = juce::jmax (blockPeak, tp[(size_t) c].push (io[c][i]));
+            float peaks[64];
+            tp[(size_t) c].process (io[c] + done, peaks, num, blockPeak);   // only what could raise the peak
+            blockPeak = juce::jmax (blockPeak, st::dsp::peakOf (peaks, num));
         }
-        if (++inBlock >= blockLength)
+        done += num;
+        inBlock += num;
+        if (inBlock >= blockLength)
         {
             int s1, n1, s2, n2;
             fifo.prepareToWrite (1, s1, n1, s2, n2);

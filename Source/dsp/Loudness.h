@@ -40,13 +40,6 @@ private:
     {
         double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
         std::array<double, 2> z1 {}, z2 {};
-        double process (int c, double x) noexcept
-        {
-            const double y = b0 * x + z1[(size_t) c];
-            z1[(size_t) c] = b1 * x - a1 * y + z2[(size_t) c];
-            z2[(size_t) c] = b2 * x - a2 * y;
-            return y;
-        }
         void reset() noexcept { z1.fill (0.0); z2.fill (0.0); }
     };
 

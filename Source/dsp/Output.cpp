@@ -41,21 +41,44 @@ void CeilingGuard::process (float* const* io, float* const* aux, int numChannels
     const int nc = juce::jlimit (1, channels, numChannels);
     const float target = truePeak ? ceiling * juce::Decibels::decibelsToGain (-truePeakMarginDb) : ceiling;
 
+    constexpr int kPiece = 256;
+    float g[kPiece];
     for (int c = 0; c < nc; ++c)
     {
         auto& s = ch[(size_t) c];
         float lowest = 1.0f;
-        for (int i = 0; i < n; ++i)
+        for (int done = 0; done < n; done += kPiece)
         {
-            const float x = io[c][i];
-            const float tp = s.tp.push (x);                       // inter-sample peak around x[i - kDelay]
-            const float sp = std::abs (s.sampleDelay.push (x));   // x[i - kDelay]
-            const float det = truePeak ? juce::jmax (tp, sp) : sp;
-            const float req = (active && det > target) ? target / det : 1.0f;
-            const float g = s.avg.push (s.hold.push (req, win + 1));
-            io[c][i] = s.outDelay.push (x) * g;
-            lowest = juce::jmin (lowest, g);
-            if (aux != nullptr) aux[c][i] = s.auxDelay.push (aux[c][i]);
+            const int num = juce::jmin (kPiece, n - done);
+            float* x = io[c] + done;
+            // the level around x[i - kDelay]: the sample's own, or with the peaks between the samples
+            if (truePeak && active)
+            {
+                s.sampleDelay.process (x, g, num);
+                s.tp.process (x, g, num, target);
+            }
+            else
+            {
+                s.tp.skip (x, num);
+                s.sampleDelay.process (x, g, num);
+            }
+            if (active)
+                for (int i = 0; i < num; ++i)
+                {
+                    const float det = std::abs (g[i]), less = target / det;
+                    g[i] = det > target ? less : 1.0f;
+                }
+            else std::fill (g, g + num, 1.0f);
+
+            s.hold.process (g, g, num, win + 1);
+            s.avg.process (g, g, num);
+            s.outDelay.process (x, x, num);
+            for (int i = 0; i < num; ++i)
+            {
+                x[i] *= g[i];
+                lowest = g[i] < lowest ? g[i] : lowest;
+            }
+            if (aux != nullptr) s.auxDelay.process (aux[c] + done, aux[c] + done, num);
         }
         minGain[c] = lowest;
     }
@@ -121,16 +144,17 @@ void Dither::process (float* const* io, int numChannels, int n, int bits, Shapin
         {
             auto& s = ch[(size_t) c];
             float shaped = 0.0f;
+            const float* newest = s.err.data() + s.pos + 11;   // the errors are kept twice, 12 apart: no wrapping here
             for (int k = 0; k < taps; ++k)
-                shaped += h[k] * s.err[(size_t) ((s.pos - 1 - k + 12) % 12)];
+                shaped += h[k] * newest[-k];
             const float v = io[c][i] * scale - shaped;
             const float tpdf = nextRandom() + nextRandom();
             float q = std::round (v + tpdf);
             float out = juce::jlimit (-top, top, q * lsb);
             // keep the shaping loop stable when the output is limited
             const float e = juce::jlimit (-4.0f, 4.0f, out * scale - v);
-            s.err[(size_t) s.pos] = e;
-            s.pos = (s.pos + 1) % 12;
+            s.err[(size_t) s.pos] = s.err[(size_t) s.pos + 12] = e;
+            s.pos = s.pos + 1 < 12 ? s.pos + 1 : 0;
             io[c][i] = out;
         }
     }

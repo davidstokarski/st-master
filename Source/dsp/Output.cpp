@@ -38,11 +38,14 @@ void CeilingGuard::reset() noexcept
 void CeilingGuard::process (float* const* io, float* const* aux, int numChannels, int n, float ceiling, bool truePeak,
                             bool active, float* minGain) noexcept
 {
+    using namespace st::dsp;
     const int nc = juce::jlimit (1, channels, numChannels);
-    const float target = truePeak ? ceiling * juce::Decibels::decibelsToGain (-truePeakMarginDb) : ceiling;
+    static const float kTruePeakMarginGain = juce::Decibels::decibelsToGain (-truePeakMarginDb);
+    const float target = truePeak ? ceiling * kTruePeakMarginGain : ceiling;
+    const Float4 vTarget = four (target), vOne = four (1.0f);
 
     constexpr int kPiece = 256;
-    float g[kPiece];
+    alignas (16) float g[kPiece];
     for (int c = 0; c < nc; ++c)
     {
         auto& s = ch[(size_t) c];
@@ -51,10 +54,9 @@ void CeilingGuard::process (float* const* io, float* const* aux, int numChannels
         {
             const int num = juce::jmin (kPiece, n - done);
             float* x = io[c] + done;
-            // the level around x[i - kDelay]: the sample's own, or with the peaks between the samples
             if (truePeak && active)
             {
-                s.sampleDelay.process (x, g, num);
+                s.sampleDelay.pushOnly (x, num);
                 s.tp.process (x, g, num, target);
             }
             else
@@ -62,22 +64,29 @@ void CeilingGuard::process (float* const* io, float* const* aux, int numChannels
                 s.tp.skip (x, num);
                 s.sampleDelay.process (x, g, num);
             }
-            if (active)
-                for (int i = 0; i < num; ++i)
+            if (active && st::dsp::peakOf (g, num) > target)
+            {
+                int i = 0;
+                for (; i + 4 <= num; i += 4)
                 {
-                    const float det = std::abs (g[i]), less = target / det;
-                    g[i] = det > target ? less : 1.0f;
+                    const Float4 det = magnitude (load4 (g + i));
+                    const Float4 less = vTarget / larger (det, vTarget);
+                    store4 (g + i, ifLarger (det, vTarget, less, vOne));
                 }
+                for (; i < num; ++i)
+                {
+                    const float det = std::abs (g[i]);
+                    g[i] = det > target ? (target / det) : 1.0f;
+                }
+            }
             else std::fill (g, g + num, 1.0f);
 
             s.hold.process (g, g, num, win + 1);
-            s.avg.process (g, g, num);
-            s.outDelay.process (x, x, num);
-            for (int i = 0; i < num; ++i)
-            {
-                x[i] *= g[i];
-                lowest = g[i] < lowest ? g[i] : lowest;
-            }
+            const bool settledOne = s.avg.process (g, g, num) && s.avg.isSettledAt (1.0f);
+            if (settledOne)
+                s.outDelay.process (x, x, num);
+            else
+                s.outDelay.processAndMultiply (x, g, num, lowest);
             if (aux != nullptr) s.auxDelay.process (aux[c] + done, aux[c] + done, num);
         }
         minGain[c] = lowest;
@@ -129,34 +138,62 @@ void Dither::process (float* const* io, int numChannels, int n, int bits, Shapin
     const float lsb = 1.0f / scale;
     const float top = std::floor (ceiling * scale) * lsb;   // the highest step at or below the ceiling
 
-    for (int i = 0; i < n; ++i)
+    auto runLoop = [&] (auto tapsTag)
     {
-        bool silent = true;
-        for (int c = 0; c < nc; ++c) silent &= io[c][i] == 0.0f;
-        silentFor = silent ? juce::jmin (silentFor + 1, silenceLimit) : 0;
-        if (silentFor >= silenceLimit)
+        constexpr int kTaps = decltype (tapsTag)::value;
+        for (int i = 0; i < n; ++i)
         {
-            for (int c = 0; c < nc; ++c) { ch[(size_t) c].err.fill (0.0f); io[c][i] = 0.0f; }
-            continue;
-        }
+            bool silent = true;
+            for (int c = 0; c < nc; ++c) silent &= io[c][i] == 0.0f;
+            if (silent)
+            {
+                if (silentFor < silenceLimit)
+                {
+                    ++silentFor;
+                    if (silentFor >= silenceLimit)
+                        for (int c = 0; c < nc; ++c) ch[(size_t) c].err.fill (0.0f);
+                }
+                if (silentFor >= silenceLimit)
+                {
+                    for (int c = 0; c < nc; ++c) io[c][i] = 0.0f;
+                    continue;
+                }
+            }
+            else
+            {
+                silentFor = 0;
+            }
 
-        for (int c = 0; c < nc; ++c)
-        {
-            auto& s = ch[(size_t) c];
-            float shaped = 0.0f;
-            const float* newest = s.err.data() + s.pos + 11;   // the errors are kept twice, 12 apart: no wrapping here
-            for (int k = 0; k < taps; ++k)
-                shaped += h[k] * newest[-k];
-            const float v = io[c][i] * scale - shaped;
-            const float tpdf = nextRandom() + nextRandom();
-            float q = std::round (v + tpdf);
-            float out = juce::jlimit (-top, top, q * lsb);
-            // keep the shaping loop stable when the output is limited
-            const float e = juce::jlimit (-4.0f, 4.0f, out * scale - v);
-            s.err[(size_t) s.pos] = s.err[(size_t) s.pos + 12] = e;
-            s.pos = s.pos + 1 < 12 ? s.pos + 1 : 0;
-            io[c][i] = out;
+            for (int c = 0; c < nc; ++c)
+            {
+                auto& s = ch[(size_t) c];
+                float shaped = 0.0f;
+                if constexpr (kTaps > 0)
+                {
+                    const float* newest = s.err.data() + s.pos + 11;
+                    for (int k = 0; k < kTaps; ++k) shaped += h[k] * newest[-k];
+                }
+                const float v = io[c][i] * scale - shaped;
+                const float tpdf = nextRandom() + nextRandom();
+                const float q = std::round (v + tpdf);
+                const float out = juce::jlimit (-top, top, q * lsb);
+                if constexpr (kTaps > 0)
+                {
+                    const float e = juce::jlimit (-4.0f, 4.0f, out * scale - v);
+                    s.err[(size_t) s.pos] = s.err[(size_t) s.pos + 12] = e;
+                    s.pos = s.pos + 1 < 12 ? s.pos + 1 : 0;
+                }
+                io[c][i] = out;
+            }
         }
+    };
+
+    switch (taps)
+    {
+        case 0:  runLoop (std::integral_constant<int, 0> {}); break;
+        case 1:  runLoop (std::integral_constant<int, 1> {}); break;
+        case 5:  runLoop (std::integral_constant<int, 5> {}); break;
+        default: runLoop (std::integral_constant<int, 9> {}); break;
     }
 }
 

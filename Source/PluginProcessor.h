@@ -54,7 +54,8 @@ private:
                         oversampling, truePeak, dc, dither, shaping, external, bypass;
         void bind (juce::AudioProcessorValueTreeState&);
     } refs;
-    bool prepared = false;
+    st::params::ChangeWatcher watcher { apvts };
+    std::atomic<bool> prepared { false };
     std::atomic<bool> sidechainConnected { false };
     int previewService = -1;
     float previewGain = 0.0f;

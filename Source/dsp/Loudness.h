@@ -39,15 +39,17 @@ private:
     struct Biquad
     {
         double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-        std::array<double, 2> z1 {}, z2 {};
-        void reset() noexcept { z1.fill (0.0); z2.fill (0.0); }
+        st::dsp::BlockSectionPlan plan;
+        st::dsp::Double2 z1 = st::dsp::pair (0.0), z2 = st::dsp::pair (0.0);
+        void reset() noexcept { z1 = st::dsp::pair (0.0); z2 = st::dsp::pair (0.0); }
+        void buildPlan() noexcept { plan = st::dsp::BlockSectionPlan::fromBiquad (b0, b1, b2, a1, a2); }
     };
 
     Biquad shelf, highPass;
     std::array<TruePeakDetector, 2> tp;
     double sum = 0.0;
     int blockLength = 4800, inBlock = 0, channels = 2;
-    float blockPeak = 0.0f;
+    float blockPeak = 0.0f, overallPeak = 0.0f;
     std::atomic<bool> resetRequest { false };
 
     // FIFO of 100 ms blocks: mean-square power (summed over channels) and the block's true peak

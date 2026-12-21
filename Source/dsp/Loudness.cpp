@@ -19,6 +19,7 @@ void LoudnessMeter::prepare (double sampleRate, int numChannels)
         shelf.b2 = (Vh - Vb * K / Q + K * K) / a0;
         shelf.a1 = 2.0 * (K * K - 1.0) / a0;
         shelf.a2 = (1.0 - K / Q + K * K) / a0;
+        shelf.buildPlan();
     }
     {
         const double f0 = 38.13547087602444, Q = 0.5003270373238773;
@@ -27,6 +28,7 @@ void LoudnessMeter::prepare (double sampleRate, int numChannels)
         highPass.b0 = 1.0; highPass.b1 = -2.0; highPass.b2 = 1.0;
         highPass.a1 = 2.0 * (K * K - 1.0) / a0;
         highPass.a2 = (1.0 - K / Q + K * K) / a0;
+        highPass.buildPlan();
     }
     blockLength = juce::jmax (1, juce::roundToInt (fs * 0.1));
     fifoPower.assign ((size_t) fifo.getTotalSize(), 0.0f);
@@ -41,6 +43,7 @@ void LoudnessMeter::prepare (double sampleRate, int numChannels)
     sum = 0.0;
     inBlock = 0;
     blockPeak = 0.0f;
+    overallPeak = 0.0f;
     fifo.reset();
     reset();
 }
@@ -52,43 +55,61 @@ void LoudnessMeter::push (const float* const* io, int numChannels, int n) noexce
         sum = 0.0;
         inBlock = 0;
         blockPeak = 0.0f;
+        overallPeak = 0.0f;
     }
     const int nc = juce::jlimit (1, channels, numChannels);
     for (int done = 0; done < n;)
     {
         const int num = juce::jmin (n - done, blockLength - inBlock, 64);
 
-        // both weighting filters on both channels, side by side
+        // both weighting filters on both channels via precomputed 4-step BlockSectionPlan on L1-resident Double2 tile
         {
             using namespace st::dsp;
-            const auto& f = shelf;
-            const auto& h = highPass;
-            const Double2 b0 = pair (f.b0), b1 = pair (f.b1), b2 = pair (f.b2), a1 = pair (f.a1), a2 = pair (f.a2);
-            const Double2 hb1 = pair (h.b1), ha1 = pair (h.a1), ha2 = pair (h.a2);   // b0 and b2 are 1
-            Double2 z1 = pair (f.z1[0], f.z1[1]), z2 = pair (f.z2[0], f.z2[1]), hz1 = pair (h.z1[0], h.z1[1]), hz2 = pair (h.z2[0], h.z2[1]);
-            Double2 power = pair (0.0);
+            alignas (16) Double2 tile[64];
             const float* l = io[0] + done;
             const float* r = nc > 1 ? io[1] + done : nullptr;
-            for (int i = 0; i < num; ++i)
+            if (r != nullptr)
             {
-                const Double2 x = pair ((double) l[i], r != nullptr ? (double) r[i] : 0.0);
-                const Double2 y = b0 * x + z1;
-                z1 = b1 * x - a1 * y + z2;
-                z2 = b2 * x - a2 * y;
-                const Double2 w = y + hz1;
-                hz1 = hb1 * y - ha1 * w + hz2;
-                hz2 = y - ha2 * w;
-                power += w * w;
+                int i = 0;
+                for (; i + 4 <= num; i += 4)
+                {
+                    Double2 l01, l23, r01, r23;
+                    widen (load4 (l + i), l01, l23);
+                    widen (load4 (r + i), r01, r23);
+                    tile[i]     = zipLow  (l01, r01);
+                    tile[i + 1] = zipHigh (l01, r01);
+                    tile[i + 2] = zipLow  (l23, r23);
+                    tile[i + 3] = zipHigh (l23, r23);
+                }
+                for (; i < num; ++i) tile[i] = pair ((double) l[i], (double) r[i]);
             }
-            shelf.z1 = { first (z1), second (z1) };      shelf.z2 = { first (z2), second (z2) };
-            highPass.z1 = { first (hz1), second (hz1) }; highPass.z2 = { first (hz2), second (hz2) };
+            else
+            {
+                for (int i = 0; i < num; ++i) tile[i] = pair ((double) l[i], 0.0);
+            }
+            shelf.plan.processDouble2 (shelf.z1, shelf.z2, tile, num);
+            highPass.plan.processDouble2 (highPass.z1, highPass.z2, tile, num);
+            Double2 p0 = pair (0.0), p1 = pair (0.0), p2 = pair (0.0), p3 = pair (0.0);
+            int i = 0;
+            for (; i + 4 <= num; i += 4)
+            {
+                p0 += tile[i] * tile[i];
+                p1 += tile[i + 1] * tile[i + 1];
+                p2 += tile[i + 2] * tile[i + 2];
+                p3 += tile[i + 3] * tile[i + 3];
+            }
+            Double2 power = (p0 + p1) + (p2 + p3);
+            for (; i < num; ++i) power += tile[i] * tile[i];
             sum += first (power) + second (power);
         }
         for (int c = 0; c < nc; ++c)
         {
             float peaks[64];
-            tp[(size_t) c].process (io[c] + done, peaks, num, blockPeak);   // only what could raise the peak
-            blockPeak = juce::jmax (blockPeak, st::dsp::peakOf (peaks, num));
+            // poll() takes the running max across all blocks, so only peaks above overallPeak can affect truePeakDb.
+            tp[(size_t) c].process (io[c] + done, peaks, num, overallPeak);
+            const float pk = st::dsp::peakOf (peaks, num);
+            if (pk > blockPeak) blockPeak = pk;
+            if (pk > overallPeak) overallPeak = pk;
         }
         done += num;
         inBlock += num;
@@ -111,7 +132,10 @@ void LoudnessMeter::push (const float* const* io, int numChannels, int n) noexce
 
 int LoudnessMeter::binFor (double lufs) noexcept
 {
-    return juce::jlimit (0, numBins - 1, (int) std::floor ((lufs + 70.0) * 10.0));
+    // limited before it becomes an int: an infinite or not-a-number level has no int (the same bins for every finite one)
+    const double bin = std::floor ((lufs + 70.0) * 10.0);
+    if (! (bin > 0.0)) return 0;
+    return bin >= (double) (numBins - 1) ? numBins - 1 : (int) bin;
 }
 
 void LoudnessMeter::reset()

@@ -89,6 +89,7 @@ private:
 
     void updateLatency() noexcept;
     void pushGr (int c, float db) noexcept;
+    void processChunk (juce::AudioBuffer<float>& main, const juce::AudioBuffer<float>* sidechain, int n) noexcept;
 };
 
 } // namespace stmaster::dsp

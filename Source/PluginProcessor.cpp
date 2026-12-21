@@ -7,7 +7,7 @@ using namespace stmaster;
 
 namespace
 {
-    constexpr int kChunk = 64;   // parameter update granularity (samples)
+    constexpr int kChunk = 256;   // chunk cap (bounds 64x oversampling buffer memory while avoiding unnecessary slicing)
 }
 
 void StMasterProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
@@ -84,7 +84,7 @@ void StMasterProcessor::stateRestored()
 
 void StMasterProcessor::applyPendingChanges()
 {
-    if (! prepared) return;
+    if (! prepared.load (std::memory_order_acquire)) return;
     const int os = juce::jlimit (0, limits::numOversampling - 1, refs.oversampling.getInt());
     if (os != engine.getOversampling())
     {
@@ -122,42 +122,71 @@ void StMasterProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     prepareShell (sampleRate);
     updateEngineSettings();
+    watcher.mark();
     engine.setOversampling (juce::jlimit (0, limits::numOversampling - 1, refs.oversampling.getInt()));
     engine.prepare (sampleRate, kChunk, juce::jlimit (1, 2, getMainBusNumOutputChannels()));
-    prepared = true;
+    prepared.store (true, std::memory_order_release);
     setLatencySamples (engine.getLatencySamples());
     juce::ignoreUnused (samplesPerBlock);
 }
 
 void StMasterProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
-    juce::ScopedNoDenormals noDenormals;
+    st::dsp::FastNoDenormals noDenormals;
+    if (! prepared.load (std::memory_order_acquire)) return;
     const int total = buffer.getNumSamples();
+    if (total <= 0) return;
 
     auto main = getBusBuffer (buffer, false, 0);
     for (int c = getMainBusNumInputChannels(); c < main.getNumChannels(); ++c) main.clear (c, 0, total);
     const int channels = juce::jmin (2, main.getNumChannels());
     if (channels == 0) return;
 
-    const bool hasSc = getBusCount (true) > 1 && getChannelCountOfBus (true, 1) > 0;
-    sidechainConnected.store (hasSc, std::memory_order_relaxed);
-    auto sc = hasSc ? getBusBuffer (buffer, true, 1) : juce::AudioBuffer<float>();
-
-    for (int start = 0; start < total; start += kChunk)
+    auto sanitize = [] (float* p, int n) noexcept
     {
-        const int n = juce::jmin (kChunk, total - start);
-        float* ptrs[2] = { main.getWritePointer (0, start), channels > 1 ? main.getWritePointer (1, start) : nullptr };
-        juce::AudioBuffer<float> chunk (ptrs, channels, n);
+        st::dsp::Float4 acc = st::dsp::four (0.0f);
+        int i = 0;
+        for (; i + 4 <= n; i += 4) acc += st::dsp::load4 (p + i);
+        float sum = st::dsp::lane (acc, 0) + st::dsp::lane (acc, 1) + st::dsp::lane (acc, 2) + st::dsp::lane (acc, 3);
+        for (; i < n; ++i) sum += p[i];
+        if (! std::isfinite (sum))
+            for (int k = 0; k < n; ++k)
+                if (! std::isfinite (p[k])) p[k] = 0.0f;
+    };
+    for (int c = 0; c < channels; ++c) sanitize (main.getWritePointer (c), total);
 
-        juce::AudioBuffer<float> scChunk;
-        if (hasSc)
+    auto sc = (getBusCount (true) > 1 && getChannelCountOfBus (true, 1) > 0)
+                  ? getBusBuffer (buffer, true, 1) : juce::AudioBuffer<float>();
+    const bool hasSc = sc.getNumChannels() > 0 && sc.getNumSamples() >= total;
+    sidechainConnected.store (hasSc, std::memory_order_relaxed);
+    if (hasSc)
+    {
+        const int scCh = juce::jmin (2, sc.getNumChannels());
+        for (int c = 0; c < scCh; ++c) sanitize (sc.getWritePointer (c), total);
+    }
+
+    if (watcher.take()) updateEngineSettings();
+
+    if (total <= kChunk)
+    {
+        engine.process (main, hasSc ? &sc : nullptr, total);
+    }
+    else
+    {
+        for (int start = 0; start < total; start += kChunk)
         {
-            float* sp[2] = { sc.getWritePointer (0, start), sc.getNumChannels() > 1 ? sc.getWritePointer (1, start) : nullptr };
-            scChunk.setDataToReferTo (sp, juce::jmin (2, sc.getNumChannels()), n);
-        }
+            const int n = juce::jmin (kChunk, total - start);
+            float* ptrs[2] = { main.getWritePointer (0, start), channels > 1 ? main.getWritePointer (1, start) : nullptr };
+            juce::AudioBuffer<float> chunk (ptrs, channels, n);
 
-        updateEngineSettings();
-        engine.process (chunk, hasSc ? &scChunk : nullptr, n);
+            juce::AudioBuffer<float> scChunk;
+            if (hasSc)
+            {
+                float* sp[2] = { sc.getWritePointer (0, start), sc.getNumChannels() > 1 ? sc.getWritePointer (1, start) : nullptr };
+                scChunk.setDataToReferTo (sp, juce::jmin (2, sc.getNumChannels()), n);
+            }
+            engine.process (chunk, hasSc ? &scChunk : nullptr, n);
+        }
     }
 
     outputMeter.push (main.getArrayOfReadPointers(), channels, total);

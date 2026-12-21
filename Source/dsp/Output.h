@@ -18,6 +18,7 @@ public:
 
     void prepare (double sampleRate, int numChannels);
     void reset() noexcept;
+    void resetAux() noexcept { for (auto& c : ch) c.auxDelay.reset(); }
     int getLatency() const noexcept { return win + TruePeakDetector::kDelay; }
 
     /** In place. `ceiling` linear; `active` false = pass through (still delayed). `aux` may be null. */

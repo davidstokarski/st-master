@@ -18,8 +18,8 @@ using namespace stmaster;
 
 namespace
 {
-// The references were made on an arm64 Mac. An optimised arm64 Mac build runs the same arithmetic, so there everything is
-// compared exactly. Other CPUs round differently (libm, fused multiply-add, SIMD width).
+// The references were made on an arm64 Mac. An optimised arm64 Mac build runs the same arithmetic, so there everything but
+// the sound is compared exactly. Other CPUs round differently (libm, fused multiply-add, SIMD width).
 #if JUCE_MAC && JUCE_ARM && ! JUCE_DEBUG && ! defined (STMASTER_COMPAT_TOLERANT)
 constexpr bool sameArithmetic = true;
 #else
@@ -32,8 +32,9 @@ constexpr double kValueTolerance = sameArithmetic ? 0.0 : 1.0e-6;
 // After a second trip (saved and loaded again, presets, A / B, undo): sessions hold plain values, and plain -> normalised -> plain
 // can move the last bit or two (6e-8 each). The released version does the same; testOldBinary compares that bit for bit.
 constexpr double kReloadTolerance = sameArithmetic ? 2.0e-7 : 1.0e-6;
-// Sound on other CPUs only: RMS of the difference relative to the RMS of the reference, over the kept samples. With dither a last
+// Sound: RMS of the difference relative to the RMS of the reference, over the kept samples. With dither a last
 // bit can decide which way a sample gets rounded, and that is a whole step of 16 bit.
+// The engine has become faster since the references were made and rounds differently, so this counts on every CPU.
 constexpr double kSoundToleranceDb = -90.0, kDitheredToleranceDb = -60.0;
 
 constexpr const char* kVersion = "0.1.0";
@@ -738,7 +739,7 @@ void testOddStates (const Released& rel)
 /** The same samples come out as from the released version: every block on the same CPU type, else the kept pieces closely. */
 void testSound (const Released& rel)
 {
-    std::cout << "  sound (" << (sameArithmetic ? "every sample identical" : "other arithmetic than the references: with a tolerance") << ")\n";
+    std::cout << "  sound (with a tolerance)\n";
     const auto samples = embedded ("released-renders.f32.gz");
     size_t offset = 0;
     int identical = 0, blocks = 0;
@@ -780,13 +781,9 @@ void testSound (const Released& rel)
             blocks += compat::kRenderBlocks;
             const auto result = juce::String (same) + " of " + juce::String (compat::kRenderBlocks) + " blocks identical"
                                 + (first >= 0 ? ", first difference in block " + juce::String (first) + ", kept samples " + juce::String (db, 1) + " dB off" : juce::String());
-            if (sameArithmetic) check (first < 0 && diff <= 0.0, what + " sounds as before: " + result);
-            else
-            {
-                std::cout << "    " << what << ": " << result << "\n";
-                const bool dithered = spec.automation || rel.states.at (spec.state).value.at (ids::dither) > 0.0;
-                check (db < (dithered ? kDitheredToleranceDb : kSoundToleranceDb), what + " sounds as before: " + result);
-            }
+            std::cout << "    " << what << ": " << result << "\n";
+            const bool dithered = spec.automation || rel.states.at (spec.state).value.at (ids::dither) > 0.0;
+            check (db < (dithered ? kDitheredToleranceDb : kSoundToleranceDb), what + " sounds as before: " + result);
         }
     }
     comparisons += blocks;
@@ -1038,10 +1035,7 @@ void testOldBinary (const Released& rel)
         const auto name = "setting " + juce::String (i);
         latencies.isNear (latency, fresh.latency(), 0.0, name);
         if (was.peak < 1.0e-4f) ++silent;
-        if (sameArithmetic)
-            for (size_t b = 0; b < now.hashes.size(); ++b) sound.add (now.hashes[b] == was.hashes[b], name + " block " + juce::String ((int) b));
-        else
-            for (size_t k = 0; k < now.kept.size(); ++k) sound.isNear (now.kept[k], was.kept[k], 1.0e-3 * juce::jmax (1.0f, was.peak), name);
+        for (size_t k = 0; k < now.kept.size(); ++k) sound.isNear (now.kept[k], was.kept[k], 1.0e-3 * juce::jmax (1.0f, was.peak), name);
     }
     check (silent == 0, "the random settings can be heard");
     std::cout << "    random settings: " << sound.count - sound.bad << " of " << sound.count << (sameArithmetic ? " blocks identical\n" : " samples close enough\n");

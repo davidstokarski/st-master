@@ -15,8 +15,10 @@ list) and design language as [ST Comp](https://github.com/davidstokarski/st-comp
 **Download (macOS, Apple Silicon + Intel):**
 [ST-Master-macOS.zip](https://github.com/davidstokarski/st-master/releases/latest/download/ST-Master-macOS.zip).
 Copy `ST Master.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST Master.component` to `~/Library/Audio/Plug-Ins/Components/`.
+The same folders in `/Library`, for every user of the Mac, work too.
 The builds are ad-hoc signed. If macOS blocks them, run
-`xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"ST Master.vst3" ~/Library/Audio/Plug-Ins/Components/"ST Master.component"`.
+`sudo find /Library/Audio/Plug-Ins ~/Library/Audio/Plug-Ins -name "ST Master.*" -exec xattr -dr com.apple.quarantine {} +`.
+It asks for your Mac password, which stays invisible while you type.
 
 **Download (Windows, 64-bit):**
 [ST-Master-Windows.zip](https://github.com/davidstokarski/st-master/releases/latest/download/ST-Master-Windows.zip).

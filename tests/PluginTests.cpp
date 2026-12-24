@@ -534,6 +534,14 @@ static void testStress()
         if (loudKey) check (db < -6.0f, "EXT: a loud key ducks the main signal (" + juce::String (db, 2) + ")");
         else         check (db > -3.0f, "EXT: a silent key leaves the main signal alone (" + juce::String (db, 2) + ")");
     }
+    {
+        auto p = makeProcessor();
+        // also in the texts that only this plug-in reads
+        auto typed = [&] (const juce::String& id, const char* text) { auto& prm = p->param (id); return prm.convertFrom0to1 (prm.getValueForText (text)); };
+        check (std::abs (typed (ids::balance, "12,5 %") - 12.5f) < 0.06f
+               && std::abs (typed (ids::smooth, "1,5") - 1.5f) < 0.01f
+               && std::abs (typed (ids::threshold, "4,5") + 4.5f) < 0.01f, "typed values take a decimal comma");
+    }
     // state round trip
     {
         auto a = makeProcessor(), b = makeProcessor();

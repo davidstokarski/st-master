@@ -26,6 +26,7 @@ StMasterEditor::StMasterEditor (StMasterProcessor& p)
     {
         glass->setRadius (ControlTray::glassRadius);
         glass->setBehindPainter ([this] (juce::Graphics& g) { display.paintScene (g); });
+        glass->setBackdropStandsStill (true);
     }
     footer.setBufferedToImage (true);
     header.setBufferedToImage (true);
@@ -35,7 +36,7 @@ StMasterEditor::StMasterEditor (StMasterProcessor& p)
     meters.onWidthChanged = [this] { placeMeters(); };
     meters.onPenalty = [this] { togglePenalty(); };
     footer.onDither = [this] { toggleDither(); };
-    proc.onLoudnessChanged = [this] { meters.loudnessChanged(); if (penalty != nullptr) penalty->repaint(); };
+    proc.onLoudnessChanged = [this] { meters.loudnessChanged(); if (penalty != nullptr) penalty->refresh(); };
 
     dim.snap (proc.apvts.getRawParameterValue (ids::bypass)->load() > 0.5f ? 1.0f : 0.0f);
     content.addMouseListener (this, true);   // a click elsewhere closes the popovers
@@ -104,7 +105,7 @@ void StMasterEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int> ar
     {
         backdropScale = pixelScale;
         backdrop = juce::Image (juce::Image::RGB, juce::roundToInt ((float) full.getWidth() * pixelScale),
-                                juce::roundToInt ((float) full.getHeight() * pixelScale), false);
+                                juce::roundToInt ((float) full.getHeight() * pixelScale), true);   // (its last row may be half covered)
         {
             juce::Graphics bg (backdrop);
             bg.addTransform (juce::AffineTransform::scale (pixelScale));

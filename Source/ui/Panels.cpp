@@ -184,27 +184,21 @@ void ThresholdDial::renderBase (float scale)
 
 void ThresholdDial::paint (juce::Graphics& g)
 {
+    stillDial.draw (g, *this, getLocalBounds(), { getNormalised(), (isShowingValue() ? 1 : 0) + (getNumChildComponents() == 0 ? 2 : 0) },
+                    [this] (juce::Graphics& to) { paintStill (to); });
+    stillLive.draw (g, *this, getLocalBounds(), { lit, liveText }, [this] (juce::Graphics& to) { paintLive (to); });
+}
+
+/** The dial with its value. */
+void ThresholdDial::paintStill (juce::Graphics& g)
+{
     const auto& t = st::Theme::get();
     const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     if (base.isNull() || std::abs (scale - baseScale) > 0.01f) renderBase (scale);
+    g.setOpacity (1.0f);
     g.drawImage (base, getLocalBounds().toFloat());
 
     const auto c = middle();
-    if (const int whole = (int) lit; lit > 0.0f)
-    {
-        const juce::PathStrokeType tickStroke (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-        juce::Path on, next;
-        for (int i = 0; i < whole; ++i) addTick (on, i);
-        g.setColour (style::grColour());
-        g.strokePath (on, tickStroke);
-        if (whole < numTicks)
-        {
-            addTick (next, whole);
-            g.setColour (style::grColour().withAlpha (lit - (float) whole));
-            g.strokePath (next, tickStroke);
-        }
-    }
-
     if (isShowingValue())
     {
         g.setColour (juce::Colours::white.withAlpha (0.03f));
@@ -226,6 +220,26 @@ void ThresholdDial::paint (juce::Graphics& g)
     }
     g.setColour (t.textDim);
     style::textOn (g, "Threshold", st::fonts::medium (12.1f), c.x, c.y + 22.4f);
+}
+
+/** The ticks lit by the gain reduction, and its number. */
+void ThresholdDial::paintLive (juce::Graphics& g) const
+{
+    if (const int whole = (int) lit; lit > 0.0f)
+    {
+        const juce::PathStrokeType tickStroke (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+        juce::Path on, next;
+        for (int i = 0; i < whole; ++i) addTick (on, i);
+        g.setColour (style::grColour());
+        g.strokePath (on, tickStroke);
+        if (whole < numTicks)
+        {
+            addTick (next, whole);
+            g.setColour (style::grColour().withAlpha (lit - (float) whole));
+            g.strokePath (next, tickStroke);
+        }
+    }
+    const auto c = middle();
     g.setColour (style::grColour());
     style::textOn (g, liveText, st::fonts::semibold (11.6f), c.x, c.y + 56.8f);
 }
@@ -520,12 +534,11 @@ void DitherPopover::paintContent (juce::Graphics& g)
 PenaltyPopover::PenaltyPopover (StMasterProcessor& p) : st::Popover ("Loudness Penalty", "playback on streaming services"), proc (p)
 {
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    startTimerHz (4);
+    refresh();
 }
 
 PenaltyPopover::~PenaltyPopover()
 {
-    stopTimer();
     proc.setPreviewService (-1);   // closing always ends the preview
 }
 
@@ -555,19 +568,52 @@ void PenaltyPopover::mouseDown (const juce::MouseEvent& e)
     const int i = rowAt (e.getPosition());
     if (i < 0) return;
     proc.setPreviewService (proc.getPreviewService() == i ? -1 : i);
-    repaint();
+    refresh();
+}
+
+void PenaltyPopover::refresh()
+{
+    // Only what changed: the popover is kept as a picture, and with its shadow it is a large one to draw again.
+    const auto& l = proc.getEngine().loudness;
+    const bool ready = l.getSeconds() >= 10.0 && l.getIntegrated() > dsp::LoudnessMeter::silence;
+    const auto& services = dsp::getStreamingServices();
+    const int preview = proc.getPreviewService();
+    if (preview != previewing) { previewing = preview; repaint(); }
+
+    std::array<Value, 7> now;
+    for (size_t i = 0; i < now.size(); ++i)
+    {
+        now[i].text = "-";
+        if (! ready) continue;
+        const float pen = dsp::penaltyFor (services[i], l.getIntegrated(), l.getTruePeakDb());
+        now[i] = { (pen > 0.05f ? "+" : "") + juce::String (pen, 1) + " dB", pen < -0.05f ? -1 : (pen > 0.05f ? 1 : 0) };
+    }
+    if (now != values)
+    {
+        values = std::move (now);
+        repaint (list.withTrimmedLeft (list.getWidth() - valueWidth));
+    }
+
+    juce::String msg;
+    if (! ready) msg = "Play at least 10 seconds of your track (the values come from LUFS-I and the true peak).";
+    else if (preview >= 0)
+    {
+        const float gain = proc.getPreviewGainDb();
+        msg = "Previewing " + juce::String (services[(size_t) preview].name) + ": playback turned "
+            + (gain < 0.0f ? "down " : "up ") + juce::String (std::abs (gain), 1) + " dB. Click again or close to stop.";
+    }
+    else msg = "Click a service to hear your track at its playback level. Penalties are a check, not a target.";
+    if (msg != message) { message = msg; repaint (status); }
 }
 
 void PenaltyPopover::paintContent (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
-    const auto& l = proc.getEngine().loudness;
-    const bool ready = l.getSeconds() >= 10.0 && l.getIntegrated() > dsp::LoudnessMeter::silence;
     const auto& services = dsp::getStreamingServices();
     for (int i = 0; i < 7; ++i)
     {
         auto r = juce::Rectangle<int> (list.getX(), list.getY() + i * rowHeight, list.getWidth(), rowHeight).toFloat();
-        const bool active = proc.getPreviewService() == i;
+        const bool active = previewing == i;
         if (active || hover == i)
         {
             const auto tab = r.reduced (0.0f, 2.0f);
@@ -587,31 +633,15 @@ void PenaltyPopover::paintContent (juce::Graphics& g)
         g.drawText (juce::String ((int) services[(size_t) i].referenceLufs) + " LUFS", row.withTrimmedLeft (130.0f).withWidth (80.0f),
                     juce::Justification::centredLeft, false);
 
-        juce::String value ("-");
-        juce::Colour colour = t.textDim;
-        if (ready)
-        {
-            const float pen = dsp::penaltyFor (services[(size_t) i], l.getIntegrated(), l.getTruePeakDb());
-            value = (pen > 0.05f ? "+" : "") + juce::String (pen, 1) + " dB";
-            colour = pen < -0.05f ? t.danger : (pen > 0.05f ? t.positive : t.textDim);
-        }
+        const auto& value = values[(size_t) i];
         g.setFont (st::fonts::semibold (13.5f));
-        g.setColour (colour);
-        g.drawText (value, row, juce::Justification::centredRight, false);
+        g.setColour (value.direction < 0 ? t.danger : (value.direction > 0 ? t.positive : t.textDim));
+        g.drawText (value.text, row, juce::Justification::centredRight, false);
     }
 
     g.setFont (st::fonts::regular (11.5f));
     g.setColour (t.textDim);
-    juce::String msg;
-    if (! ready) msg = "Play at least 10 seconds of your track (the values come from LUFS-I and the true peak).";
-    else if (proc.getPreviewService() >= 0)
-    {
-        const float gain = proc.getPreviewGainDb();
-        msg = "Previewing " + juce::String (services[(size_t) proc.getPreviewService()].name) + ": playback turned "
-            + (gain < 0.0f ? "down " : "up ") + juce::String (std::abs (gain), 1) + " dB. Click again or close to stop.";
-    }
-    else msg = "Click a service to hear your track at its playback level. Penalties are a check, not a target.";
-    g.drawFittedText (msg, status.reduced (4, 0), juce::Justification::centredLeft, 2, 1.0f);
+    g.drawFittedText (message, status.reduced (4, 0), juce::Justification::centredLeft, 2, 1.0f);
 }
 
 } // namespace stmaster

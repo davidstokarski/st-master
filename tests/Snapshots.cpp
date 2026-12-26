@@ -75,11 +75,13 @@ struct Snapshotter : juce::Timer
             ed.reset (p.createEditor());
             ed->setSize (juce::roundToInt ((float) StMasterEditor::designWidth * jobs[index].scale),
                          juce::roundToInt ((float) StMasterEditor::designHeight * jobs[index].scale));
+            dynamic_cast<StMasterEditor*> (ed.get())->driveFramesManually();   // the same picture in every run
             ticks = 0;
             opened = false;
         }
 
         feed (p, 2, 400);
+        dynamic_cast<StMasterEditor*> (ed.get())->stepFrame (800.0 / 48000.0);
         if (! opened && ticks > 6 && jobs[index].afterOpen)
             if (auto* e = dynamic_cast<StMasterEditor*> (ed.get())) { jobs[index].afterOpen (*e); opened = true; }
 
@@ -156,6 +158,8 @@ struct SnapshotApp : juce::JUCEApplicationBase
             if (auto* h = e.getHeader().getUndoHistory()) h->setKeepOpen (true);
         }, 60 });
         snap->jobs.push_back ({ [&p] { setParam (p, ids::delta, 1.0f); setParam (p, ids::threshold, -9.0f); }, "09_delta_on", 1.0f, {} });
+        snap->jobs.push_back ({ [&p] { p.uiState.setProperty ("loudnessOpen", true, nullptr); setParam (p, ids::threshold, -14.0f); setParam (p, ids::smooth, 60.0f); },
+                                "10_busy_small", 0.75f, {} });
         snap->startTimerHz (60);
     }
 };

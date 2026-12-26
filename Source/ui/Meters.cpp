@@ -25,17 +25,20 @@ namespace
     juce::Colour chipFill() { const auto& t = st::Theme::get(); return t.bg1.interpolatedWith (t.bg2, 0.6f); }
 }
 
-void MeterPanel::PenaltyButton::paintButton (juce::Graphics& g, bool over, bool down)
+void MeterPanel::PenaltyButton::paintButton (juce::Graphics& window, bool over, bool down)
 {
-    const auto& t = st::Theme::get();
-    const auto r = getLocalBounds().toFloat().reduced (0.4f);
-    g.setColour (t.silkFaceTop.brighter (down ? 0.02f : (over ? 0.12f : 0.0f)).withAlpha (0.9f));
-    g.fillRoundedRectangle (r, 7.6f);
-    g.setColour (juce::Colours::white.withAlpha (over ? 0.22f : 0.13f));
-    g.drawRoundedRectangle (r, 7.6f, 0.8f);
-    g.setColour (over ? t.text : t.silkInk);
-    g.setFont (st::fonts::semibold (12.6f));
-    g.drawText (getButtonText(), r, juce::Justification::centred, false);
+    still.draw (window, *this, getLocalBounds(), { over, down }, [&] (juce::Graphics& g)
+    {
+        const auto& t = st::Theme::get();
+        const auto r = getLocalBounds().toFloat().reduced (0.4f);
+        g.setColour (t.silkFaceTop.brighter (down ? 0.02f : (over ? 0.12f : 0.0f)).withAlpha (0.9f));
+        g.fillRoundedRectangle (r, 7.6f);
+        g.setColour (juce::Colours::white.withAlpha (over ? 0.22f : 0.13f));
+        g.drawRoundedRectangle (r, 7.6f, 0.8f);
+        g.setColour (over ? t.text : t.silkInk);
+        g.setFont (st::fonts::semibold (12.6f));
+        g.drawText (getButtonText(), r, juce::Justification::centred, false);
+    });
 }
 
 MeterPanel::MeterPanel (StMasterProcessor& p) : proc (p)
@@ -48,6 +51,7 @@ MeterPanel::MeterPanel (StMasterProcessor& p) : proc (p)
     addAndMakeVisible (penaltyButton);
     setInterceptsMouseClicks (true, true);
     setPaintingIsUnclipped (true);   // the shadow fades out beyond our edges
+    refreshReadings();
 }
 
 void MeterPanel::setLoudnessOpen (bool b, bool animate)
@@ -133,13 +137,22 @@ bool MeterPanel::looksDifferent (Meter& m) const
     return true;
 }
 
-std::array<juce::String, 5> MeterPanel::readings() const
+/** Writes the readings anew when the measurement has moved, and repaints them when a digit has changed. */
+void MeterPanel::refreshReadings()
 {
     const auto& l = proc.getEngine().loudness;
     constexpr float none = dsp::LoudnessMeter::silence + 0.5f;
-    const float tp = l.getTruePeakDb(), li = l.getIntegrated(), ls = l.getShortTerm();
+    const float tp = l.getTruePeakDb(), li = l.getIntegrated(), ls = l.getShortTerm(), range = l.getRange();
+    std::array<int, 5> now {};
+    for (size_t i = 0; const float v : { li, ls, tp, range, tp - li }) now[i++] = juce::roundToInt (v * 100.0f);
+    if (now == measured && (tp > 0.0f) == shownReadings.over) return;
+    measured = now;
+
     auto text = [] (bool known, float v) { return known ? juce::String (v, 1) : juce::String ("-"); };
-    return { text (li > none, li), text (ls > none, ls), text (tp > none, tp), text (li > none, l.getRange()), text (li > none && tp > none, tp - li) };
+    Readings fresh { { text (li > none, li), text (ls > none, ls), text (tp > none, tp), text (li > none, range), text (li > none && tp > none, tp - li) }, tp > 0.0f };
+    if (fresh == shownReadings) return;
+    shownReadings = std::move (fresh);
+    repaintReadings();
 }
 
 void MeterPanel::repaintReadings()
@@ -170,12 +183,8 @@ void MeterPanel::tick (double dt)
     for (int i = 0; i < 3; ++i)
         if (looksDifferent (*meters[i])) repaint (meterArea (i).getSmallestIntegerContainer());
 
-    const auto& l = proc.getEngine().loudness;
-    const float values[] = { l.getIntegrated(), l.getShortTerm(), l.getTruePeakDb(), l.getRange(), l.getTruePeakDb() - l.getIntegrated() };
-    std::array<int, 5> now {};
-    for (size_t i = 0; i < 5; ++i) now[i] = juce::roundToInt (values[i] * 100.0f);
-    bool lit = now != shownReadings;
-    shownReadings = now;
+    refreshReadings();
+    bool lit = false;
     for (int i = 0; i < 5; ++i)
     {
         readingLit[(size_t) i].setTarget (i == hoverReading ? 1.0f : 0.0f);
@@ -186,24 +195,56 @@ void MeterPanel::tick (double dt)
     if (tabLit.tick (dt, 18.0f)) repaint (getTab().expanded (2.0f).getSmallestIntegerContainer());
 }
 
-void MeterPanel::paintMeter (juce::Graphics& g, const Meter& m, juce::Rectangle<float> area, const juce::String& caption, bool reduction)
+juce::String MeterPanel::heldText (const Meter& m, bool reduction)
 {
-    if (! g.clipRegionIntersects (area.getSmallestIntegerContainer())) return;
+    if (! reduction && m.maxDb <= -99.0f) return "-inf";
+    return juce::String (! reduction || m.maxDb <= -0.05f ? m.maxDb : 0.0f, 1);
+}
+
+std::pair<float, float> MeterPanel::barsTopAndBottom (juce::Rectangle<float> area) const
+{
+    if (! dbToY) return { area.getY() + 25.6f, area.getBottom() - 42.0f };
+    return { dbToY (0.0f) - (float) getY(), dbToY (-48.0f) - (float) getY() };
+}
+
+juce::Rectangle<float> MeterPanel::barAt (juce::Rectangle<float> area, int channel, float top, float bottom)
+{
+    return { area.getCentreX() - 7.2f + (float) channel * (barWidth + barGap), top, barWidth, bottom - top };
+}
+
+/** What stands still under the bars: caption, held maximum, the empty slots and the clip light. */
+void MeterPanel::paintSlots (juce::Graphics& g, const Meter& m, juce::Rectangle<float> area, const juce::String& caption, bool reduction) const
+{
     const auto& t = st::Theme::get();
-    const float top = dbToY ? dbToY (0.0f) - (float) getY() : area.getY() + 25.6f;
-    const float bottom = dbToY ? dbToY (-48.0f) - (float) getY() : area.getBottom() - 42.0f;
-    const float cx = area.getCentreX();
+    const auto [top, bottom] = barsTopAndBottom (area);
     g.setFont (st::fonts::semibold (11.6f));
     g.setColour (t.textFaint);
     g.drawText (caption, juce::Rectangle<float> (area.getX(), bottom + 6.0f, area.getWidth(), 16.0f), juce::Justification::centred, false);
 
     // the held maximum on top (red when an output went over)
-    const float shown = reduction ? (m.maxDb <= -0.05f ? m.maxDb : 0.0f) : m.maxDb;
     g.setColour (reduction ? style::grColour() : (m.maxDb > 0.0f ? t.danger : t.silkInk));
-    g.drawText (! reduction && m.maxDb <= -99.0f ? juce::String ("-inf") : juce::String (shown, 1),
-                juce::Rectangle<float> (area.getX(), top - 22.8f, area.getWidth(), 16.0f), juce::Justification::centred, false);
+    g.drawText (heldText (m, reduction), juce::Rectangle<float> (area.getX(), top - 22.8f, area.getWidth(), 16.0f), juce::Justification::centred, false);
 
-    auto yFor = [&] (float db) { return juce::jmap (juce::jlimit (-48.0f, 0.0f, db), -48.0f, 0.0f, bottom, top); };
+    g.setColour (juce::Colours::black.withAlpha (0.42f));
+    for (int c = 0; c < 2; ++c) g.fillRoundedRectangle (barAt (area, c, top, bottom), barRadius);
+
+    if (! reduction && m.clipped)
+    {
+        // the output clip light stays on until clicked
+        const auto led = juce::Rectangle<float> (18.0f, 2.8f).withCentre ({ area.getCentreX(), top - 5.4f });
+        g.setColour (t.danger.withAlpha (0.3f));
+        g.fillRoundedRectangle (led.expanded (1.8f), 3.2f);
+        g.setColour (t.danger);
+        g.fillRoundedRectangle (led, 1.4f);
+    }
+}
+
+void MeterPanel::paintBars (juce::Graphics& g, const Meter& m, juce::Rectangle<float> area, bool reduction) const
+{
+    if (! g.clipRegionIntersects (area.getSmallestIntegerContainer())) return;
+    const auto& t = st::Theme::get();
+    const auto [top, bottom] = barsTopAndBottom (area);
+    auto yFor = [top = top, bottom = bottom] (float db) { return juce::jmap (juce::jlimit (-48.0f, 0.0f, db), -48.0f, 0.0f, bottom, top); };
     // a short rounded dash, a hair wider than the bar
     auto dash = [&] (juce::Rectangle<float> bar, float db, juce::Colour c)
     {
@@ -213,9 +254,7 @@ void MeterPanel::paintMeter (juce::Graphics& g, const Meter& m, juce::Rectangle<
 
     for (int c = 0; c < 2; ++c)
     {
-        const auto bar = juce::Rectangle<float> (cx - 7.2f + (float) c * (barWidth + barGap), top, barWidth, bottom - top);
-        g.setColour (juce::Colours::black.withAlpha (0.42f));
-        g.fillRoundedRectangle (bar, barRadius);
+        const auto bar = barAt (area, c, top, bottom);
         const auto& b = m.bars[(size_t) c];
         const float y = yFor (b.level);
         if (reduction)
@@ -237,15 +276,6 @@ void MeterPanel::paintMeter (juce::Graphics& g, const Meter& m, juce::Rectangle<
             }
             if (b.hold > -47.5f) dash (bar, b.hold, b.hold > 0.0f ? t.danger : t.curve);
         }
-    }
-    if (! reduction && m.clipped)
-    {
-        // the output clip light stays on until clicked
-        const auto led = juce::Rectangle<float> (18.0f, 2.8f).withCentre ({ cx, top - 5.4f });
-        g.setColour (t.danger.withAlpha (0.3f));
-        g.fillRoundedRectangle (led.expanded (1.8f), 3.2f);
-        g.setColour (t.danger);
-        g.fillRoundedRectangle (led, 1.4f);
     }
 }
 
@@ -294,7 +324,6 @@ void MeterPanel::paintTab (juce::Graphics& g)
 {
     // opens / closes the loudness section, on the panel's left edge
     const auto tab = getTab();
-    if (! g.clipRegionIntersects (tab.expanded (2.0f).getSmallestIntegerContainer())) return;
     const auto& t = st::Theme::get();
     juce::Graphics::ScopedSaveState s (g);
     g.reduceClipRegion (tab.withTrimmedLeft (-2.0f).expanded (0.0f, 2.0f).getSmallestIntegerContainer());
@@ -308,11 +337,10 @@ void MeterPanel::paintTab (juce::Graphics& g)
                      juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ tab.getX() + 8.8f, tab.getCentreY() }), t.silkInkQuiet.interpolatedWith (t.text, tabLit), 1.3f);
 }
 
-void MeterPanel::paintReadings (juce::Graphics& g)
+void MeterPanel::paintReadings (juce::Graphics& g) const
 {
     const float a = open.current;
     const auto box = getPanelBox();
-    if (a <= 0.01f || ! g.clipRegionIntersects (box.withTrimmedLeft (dividerX - 1.0f).getSmallestIntegerContainer())) return;
     const auto& t = st::Theme::get();
     juce::Graphics::ScopedSaveState s (g);
     g.reduceClipRegion (box.reduced (1.0f).toNearestInt());
@@ -320,8 +348,6 @@ void MeterPanel::paintReadings (juce::Graphics& g)
     const float divX = box.getX() + dividerX;
     st::paint::fadedLine (g, { divX, box.getY() + 14.0f }, { divX, box.getBottom() - 14.0f }, juce::Colours::white.withAlpha (0.08f * a), 0.8f, 0.12f);
 
-    const auto values = readings();
-    const bool over = proc.getEngine().loudness.getTruePeakDb() > 0.0f;
     for (int i = 0; i < 5; ++i)
     {
         const auto r = readingArea (i);
@@ -334,8 +360,8 @@ void MeterPanel::paintReadings (juce::Graphics& g)
         g.setColour (t.textDim.withAlpha (a));
         g.drawText (readingNames[i], r.withTrimmedTop (39.4f).withHeight (16.0f), juce::Justification::centred, false);
         g.setFont (st::fonts::semibold (23.2f));
-        g.setColour ((i == 2 && over ? t.danger : t.text).withAlpha (a));
-        g.drawText (values[(size_t) i], r.withTrimmedTop (53.0f).withHeight (28.0f), juce::Justification::centred, false);
+        g.setColour ((i == 2 && shownReadings.over ? t.danger : t.text).withAlpha (a));
+        g.drawText (shownReadings.text[(size_t) i], r.withTrimmedTop (53.0f).withHeight (28.0f), juce::Justification::centred, false);
         if (i < 4)
             st::paint::fadedLine (g, { r.getCentreX() - 60.0f, r.getBottom() }, { r.getCentreX() + 60.0f, r.getBottom() },
                                   juce::Colours::white.withAlpha (0.07f * a), 0.8f, 0.15f);
@@ -344,12 +370,33 @@ void MeterPanel::paintReadings (juce::Graphics& g)
 
 void MeterPanel::paint (juce::Graphics& g)
 {
-    paintTab (g);
+    // (a picture is only looked at where it is seen: it may be about to change)
+    const auto box = getPanelBox();
+    if (const auto area = getTab().expanded (2.0f).getSmallestIntegerContainer(); g.clipRegionIntersects (area))
+        stillTab.draw (g, *this, area, { getTab(), tabLit.current, isLoudnessOpen() }, [this] (juce::Graphics& to) { paintTab (to); });
     paintGlass (g);
-    paintMeter (g, in, meterArea (0), "In", false);
-    paintMeter (g, gr, meterArea (1), "GR", true);
-    paintMeter (g, out, meterArea (2), "Out", false);
-    paintReadings (g);
+
+    if (const auto area = meterArea (0).getUnion (meterArea (2)).getSmallestIntegerContainer(); g.clipRegionIntersects (area))
+    {
+        const MetersState state { box, { heldText (in, false), heldText (gr, true), heldText (out, false) },
+                                  { in.maxDb > 0.0f, false, out.maxDb > 0.0f }, { in.clipped, false, out.clipped } };
+        stillMeters.draw (g, *this, area, state, [this] (juce::Graphics& to)
+        {
+            paintSlots (to, in, meterArea (0), "In", false);
+            paintSlots (to, gr, meterArea (1), "GR", true);
+            paintSlots (to, out, meterArea (2), "Out", false);
+        });
+        paintBars (g, in, meterArea (0), false);
+        paintBars (g, gr, meterArea (1), true);
+        paintBars (g, out, meterArea (2), false);
+    }
+
+    if (const auto area = box.withTrimmedLeft (dividerX - 1.0f).getSmallestIntegerContainer(); open.current > 0.01f && g.clipRegionIntersects (area))
+    {
+        ReadingsState state { box, open.current, shownReadings, {} };
+        for (size_t i = 0; i < 5; ++i) state.lit[i] = readingLit[i].current;
+        stillReadings.draw (g, *this, area, state, [this] (juce::Graphics& to) { paintReadings (to); });
+    }
 }
 
 bool MeterPanel::hitTest (int x, int y)

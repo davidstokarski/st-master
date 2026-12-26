@@ -11,7 +11,9 @@ namespace stmaster
     with the Loudness Penalty button.
 
     It draws its own glass and shadow (a cached picture: nothing that moves lies behind it, so there is nothing to
-    frost), and each frame only the bars that moved are painted. The shadow may reach past the component's bounds. */
+    frost). Only the bars are drawn in every frame: the words, slots and readings are pictures that are kept while they
+    stay the same, because the moving display beside the panel has the window draw all of it again. The shadow may reach
+    past the component's bounds. */
 class MeterPanel : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -29,7 +31,7 @@ public:
     std::function<float (float)> dbToY;
 
     void tick (double dt);
-    void loudnessChanged() { repaintReadings(); }
+    void loudnessChanged() { refreshReadings(); }
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -45,6 +47,7 @@ private:
     {
         PenaltyButton() : juce::Button ("Loudness Penalty") {}
         void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+        st::StillPicture<std::pair<bool, bool>> still;
     };
 
     StMasterProcessor& proc;
@@ -62,22 +65,60 @@ private:
     PenaltyButton penaltyButton;
     int hoverReading = -1;
     bool hoverTab = false;
-    std::array<int, 5> shownReadings {};
+    std::array<int, 5> measured { -1000000 };   // in hundredths, what `shownReadings` was written from
+    struct Readings
+    {
+        std::array<juce::String, 5> text;
+        bool over = false;                     // the true peak is above 0 dB
+        bool operator== (const Readings&) const = default;
+    };
+    Readings shownReadings;
 
     juce::Image glass;                 // shadow, tint and edge at the window's pixel scale
     juce::Rectangle<float> glassBox;
     float glassScale = 0.0f;
 
+    // what stands still for longer, each with everything it depends on
+    struct MetersState
+    {
+        juce::Rectangle<float> box;
+        std::array<juce::String, 3> held;
+        std::array<bool, 3> over, clipped;
+        bool operator== (const MetersState&) const = default;
+    };
+    struct ReadingsState
+    {
+        juce::Rectangle<float> box;
+        float open;
+        Readings readings;
+        std::array<float, 5> lit;
+        bool operator== (const ReadingsState&) const = default;
+    };
+    struct TabState
+    {
+        juce::Rectangle<float> tab;
+        float lit;
+        bool open;
+        bool operator== (const TabState&) const = default;
+    };
+    st::StillPicture<TabState> stillTab;
+    st::StillPicture<MetersState> stillMeters;
+    st::StillPicture<ReadingsState> stillReadings;
+
     juce::Rectangle<float> meterArea (int index) const;   // 0 in, 1 gr, 2 out (bars + caption + readout)
     juce::Rectangle<float> readingArea (int index) const; // 0..4
-    std::array<juce::String, 5> readings() const;
+    void refreshReadings();
     void repaintReadings();
     void updateLevel (Meter&, const std::array<float, 2>& db, double dt, bool reduction);
     bool looksDifferent (Meter&) const;
     void paintGlass (juce::Graphics&);
     void paintTab (juce::Graphics&);
-    void paintMeter (juce::Graphics&, const Meter&, juce::Rectangle<float> area, const juce::String& caption, bool reduction);
-    void paintReadings (juce::Graphics&);
+    static juce::String heldText (const Meter&, bool reduction);
+    std::pair<float, float> barsTopAndBottom (juce::Rectangle<float> area) const;
+    static juce::Rectangle<float> barAt (juce::Rectangle<float> area, int channel, float top, float bottom);
+    void paintSlots (juce::Graphics&, const Meter&, juce::Rectangle<float> area, const juce::String& caption, bool reduction) const;
+    void paintBars (juce::Graphics&, const Meter&, juce::Rectangle<float> area, bool reduction) const;
+    void paintReadings (juce::Graphics&) const;
 };
 
 } // namespace stmaster

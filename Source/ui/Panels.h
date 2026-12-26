@@ -71,9 +71,14 @@ private:
     double sinceText = 1.0;
     juce::Image base;                // shadow, disc, unlit ticks and face for one pixel scale
     float baseScale = 0.0f;
+    // the display beside it moves in every frame, and then the window draws the dial again: it is kept as pictures
+    st::StillPicture<std::pair<float, int>> stillDial;             // the value; hovered or dragged, being typed
+    st::StillPicture<std::pair<float, juce::String>> stillLive;    // the lit ticks and the number
 
     static juce::Point<float> middle() { return { (float) width * 0.5f, centreY }; }
     void renderBase (float scale);
+    void paintStill (juce::Graphics&);
+    void paintLive (juce::Graphics&) const;
     static void addTick (juce::Path&, int index);
     static juce::Rectangle<int> tickArea (int first, int last);
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThresholdDial)
@@ -190,7 +195,7 @@ private:
 /** Loudness Penalty: how seven streaming services will change the track's level on playback (coral = turned
     down, blue = turned up), from the integrated loudness and true peak; click one to hear the track at that level.
     Closing it ends the preview. */
-class PenaltyPopover : public st::Popover, private juce::Timer
+class PenaltyPopover : public st::Popover
 {
 public:
     explicit PenaltyPopover (StMasterProcessor&);
@@ -200,15 +205,27 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    /** Looks at the measurement and repaints the texts that changed (the owner calls it when there is a new one). */
+    void refresh();
 
 private:
     StMasterProcessor& proc;
     int hover = -1;
+    struct Value
+    {
+        juce::String text;
+        int direction = 0;       // -1 turned down, 1 turned up
+        bool operator== (const Value&) const = default;
+    };
+    std::array<Value, 7> values;
+    juce::String message;
+    int previewing = -1;
     juce::Rectangle<int> list, status;
     void layoutContent (juce::Rectangle<int>) override;
     void paintContent (juce::Graphics&) override;
     int rowAt (juce::Point<int>) const;
-    void timerCallback() override { repaint(); }
+    static constexpr int valueWidth = 100;   // of the list, on the right
+    st::FrameClock clock { *this, [this] (double) { refresh(); }, 4.0 };   // (the preview can end elsewhere)
 };
 
 } // namespace stmaster

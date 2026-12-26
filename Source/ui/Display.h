@@ -1,76 +1,10 @@
 #pragma once
 #include "../PluginProcessor.h"
 #include "Style.h"
+#include "WaveRaster.h"
 
 namespace stmaster
 {
-
-/** The scrolling levels drawn as fine threads: the input as a grey body from the threshold down with a clear outline and
-    five fainter lines nested below it, only a faint outline of it above the threshold, and the gain reduction hanging
-    from 0 dB as nested threads with a soft fill and glow (nothing at all where nothing is reduced). Everything fades out
-    at the left, at the live (right) edge and towards the bottom.
-
-    It writes the pixels itself, column by column, into one image at the display's resolution: the whole picture is a
-    function of x, so some twenty soft lines, fills and fades cost a fraction of what stroking paths would. */
-class WaveRaster
-{
-public:
-    /** Where things go, in the coordinates of the component that draws it. */
-    struct Layout
-    {
-        juce::Rectangle<float> area;                  // what the image covers; newest at its right edge
-        float zeroY = 0.0f, pxPerDb = 1.0f;           // y of 0 dB; px down per dB
-        float thresholdY = 0.0f;
-        float floorY = 0.0f;                          // the body thins out and the nested lines lean towards this y
-        float fadeFrom = 0.0f, fadeTo = 1.0f;         // the levels fade out between these two y
-
-        bool operator== (const Layout&) const noexcept;
-    };
-
-    /** The history as it stands at display position `position` (absolute frame index, see st::SmoothScroll), with
-        `framesPerPixel` frames to a px. Cheap: the pixels are only written when it is drawn, and only once. */
-    void set (const st::HistoryReader&, double position, double framesPerPixel, const Layout&);
-
-    /** `owner` = the component being painted (its place on the pixel grid keeps the fine lines sharp). */
-    void draw (juce::Graphics&, const juce::Component& owner);
-    /** The same picture averaged down to a few px, only where the graphics' clip is: for what is blurred anyway. */
-    void drawSoft (juce::Graphics&, const juce::Component& owner);
-
-private:
-    const st::HistoryReader* reader = nullptr;
-    Layout layout;
-    double position = 0.0, framesPerPixel = 1.0;
-    bool dirty = true;
-
-    juce::Image image;                  // may be wider than the area: it only grows while the display's width slides
-    int columns = 0;                    // the part of it in use
-    float scale = 0.0f;                 // image px per px
-    juce::Point<float> phase;           // where the component starts between two device px
-    juce::Point<int> origin;            // device px from the component's corner to the image's
-
-    struct Point { float in, gain; };
-    std::vector<Point> points;          // image px down; `firstPointX` + k * `pointStep` across
-    float firstPointX = 0.0f, pointStep = 1.0f;
-    // one value per pixel column: y of the lines, how present they are there, and scratch
-    std::vector<float> in, kept, gain, levelShow, gainShow, gridShow, softKept, softGain, nested, line, sums;
-    std::vector<float> glow, glowScratch, glowRow[2];
-    int glowW = 0, glowH = 0;
-    float glowCell = 1.0f;
-
-    void prepare (juce::Graphics&, const juce::Component&);
-    bool sample();
-    void render();
-    void renderGlow();
-    void smooth (const std::vector<float>& source, std::vector<float>& result, int radius);
-    /** One of the nested lines: soft shapes, one value a column. */
-    void stroke (juce::Image::BitmapData&, const std::vector<float>& y, const std::vector<float>& show, float width, juce::Colour, float alpha) const;
-    /** A line through the points themselves, sharp at every tip and steep edge; each point moved `towards` (0..1) the
-        y `from`. Only rows firstRow..lastRow are drawn. */
-    void strokePoints (juce::Image::BitmapData&, float Point::* value, float from, float towards, const std::vector<float>& show,
-                       float width, juce::Colour, float alpha, float firstRow, float lastRow, bool fadesDown) const;
-    float toImageY (float y) const noexcept { return y * scale + phase.y - (float) origin.y; }
-    float levelFade (float imageY) const noexcept;
-};
 
 //==============================================================================
 /** The whole-window display: the input scrolling from right to left on a 0..-48 dB scale, grey from the threshold down
@@ -115,6 +49,7 @@ private:
     st::HistoryReader reader;
     st::SmoothScroll scroll;
     WaveRaster raster;
+    juce::int64 lastShown = -1;                      // the newest frame of the history that can be seen: without any on screen nothing moves
     float plotRight = 800.0f;
     static constexpr float pixelsPerSecond = 190.0f;
 
@@ -127,6 +62,10 @@ private:
 
     struct Dip { float x, db; };
     std::vector<Dip> dips;                           // the deepest reduction of each stretch on screen
+    std::array<double, 3> dipsFor {};                // position, newest frame and width they were looked up for
+    std::map<juce::String, float> pillWidths;        // of the numbers seen so far: measuring text is slow
+    st::StillPicture<float> stillScale;
+    st::StillPicture<std::array<float, 6>> stillThreshold;
 
     float threshold() const;
     bool deltaOn() const;
@@ -138,8 +77,10 @@ private:
     void repaintPlot();
     void paintScale (juce::Graphics&) const;
     void paintDips (juce::Graphics&);
-    void paintThreshold (juce::Graphics&);
-    void paintReadout (juce::Graphics&);
+    float pillWidth (const juce::String&);
+    void paintThreshold (juce::Graphics&) const;
+    void paintReadout (juce::Graphics&) const;
+    juce::Rectangle<int> thresholdArea() const;
     juce::Rectangle<float> readoutBounds() const;
     juce::Rectangle<int> entryBounds() const { return readoutBounds().reduced (8.0f, 2.0f).toNearestInt(); }
     juce::Rectangle<float> deltaBounds() const;

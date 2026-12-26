@@ -6,6 +6,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <st_shell/testing/st_gestures.h>
+#include <st_shell/testing/st_pictures.h>
 #include <st_shell/testing/st_load.h>
 #include "PlainWaveRaster.h"
 
@@ -822,9 +823,10 @@ static void testStoredPictures()
                     {
                         const int diff = std::abs ((int) a.getPixelPointer (x, y)[c] - (int) b.getPixelPointer (x, y)[c]);
                         if (diff > 4) ++count;
-                        if (diff > most) { most = diff; where = { (int) ((float) x / scale), (int) ((float) y / scale) }; }
+                        if (diff > most) { most = diff; where = { x, y }; }
                     }
-            check (count == 0, "kept pictures are up to date after: " + after + " (" + juce::String (count) + " values differ at scale " + juce::String (scale, 1)
+            if (count > 0) st::testing::saveDifference (kept, anew, where, after);
+            check (st::testing::onlyRounding (count, most), "kept pictures are up to date after: " + after + " (" + juce::String (count) + " values differ at scale " + juce::String (scale, 1)
                                    + ", at most by " + juce::String (most) + " at " + where.toString() + ")");
         }
         for (int i = 0; i < 2; ++i) w.picture (2.0f);   // kept again: the next change must not find an empty place

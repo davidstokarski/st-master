@@ -24,7 +24,7 @@ juce::Point<float> readout (Director& d)
     return d.pointIn (disp, { 51.0f, disp.dbToY (th) });
 }
 
-/** The Delta (headphones) button next to the readout. */
+/** The Delta button next to the readout. */
 juce::Point<float> deltaButton (Director& d) { return readout (d).translated (56.0f + 13.0f, 1.0f); }
 
 void mix (Music& m)
@@ -50,7 +50,7 @@ std::vector<Scene> scenes()
         dir.dragBy ({ 0.0f, 52.0f }, 2.0);                         // threshold down: louder, red peaks at the top
         dir.wait (1.2);
         dir.move ([&dir] { return dir.controlCentre (ids::balance); }, 1.0);
-        dir.dragBy ({ 0.0f, -38.0f }, 1.4);                        // more clipping: punchier, denser
+        dir.dragBy ({ 0.0f, -76.0f }, 1.4);                        // more clipping: punchier, denser
         dir.wait (3.0);
     } });
 
@@ -64,13 +64,13 @@ std::vector<Scene> scenes()
     }, [] (Director& dir)
     {
         dir.wait (1.2);
-        dir.move ([&dir] { return readout (dir); }, 1.0);           // hovering shows the headphones
+        dir.move ([&dir] { return readout (dir); }, 1.0);           // on the way to Delta
         dir.wait (0.5);
         dir.move ([&dir] { return deltaButton (dir); }, 0.5);
         dir.click();                                               // Delta on
         dir.wait (2.4);
         dir.move ([&dir] { return dir.controlCentre (ids::smooth); }, 1.1);
-        dir.dragBy ({ 0.0f, -34.0f }, 1.4);                        // more Smooth: less grit in what's removed
+        dir.dragBy ({ 0.0f, -68.0f }, 1.4);                        // more Smooth: less grit in what's removed
         dir.wait (1.0);
         dir.move ([&dir] { return deltaButton (dir); }, 1.0);
         dir.click();                                               // Delta off

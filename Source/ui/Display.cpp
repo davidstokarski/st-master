@@ -13,7 +13,7 @@ namespace
     constexpr float fadeShare = 0.3f;                            // of the window's height: the levels fade out over this
     constexpr float headerHeight = 44.0f;
     constexpr float scaleInset = 2.4f;                           // the dB numbers end this far from the plot's right end
-    constexpr float lineStart = 120.0f;                          // the threshold line begins beside the Delta button
+    constexpr float lineStart = 156.0f;                          // the threshold line begins beside the Delta button
     constexpr float dipsApart = 43.0f;                           // the numbers under the line are at least this far apart
 
     float clamp01 (float v) noexcept { return juce::jmin (1.0f, juce::jmax (0.0f, v)); }
@@ -53,7 +53,7 @@ juce::Rectangle<float> WaveDisplay::readoutBounds() const
 
 juce::Rectangle<float> WaveDisplay::deltaBounds() const
 {
-    return juce::Rectangle<float> (89.6f, dbToY (threshold()) - 10.4f, 24.0f, 20.8f);
+    return juce::Rectangle<float> (89.6f, dbToY (threshold()) - 10.4f, 60.0f, 20.8f);
 }
 
 bool WaveDisplay::overLine (juce::Point<float> p) const
@@ -241,12 +241,15 @@ void WaveDisplay::paintReadout (juce::Graphics& g) const
     g.fillRoundedRectangle (d, 7.2f);
     g.setColour (juce::Colours::white.withAlpha (0.12f + 0.14f * over));
     g.drawRoundedRectangle (d.reduced (0.4f), 6.8f, 0.8f);
-    st::icons::draw (g, st::icons::Icon::headphones, d.withSizeKeepingCentre (13.2f, 13.2f),
-                     t.silkInkQuiet.interpolatedWith (t.text, juce::jmax (over, 0.5f * lit)).interpolatedWith (t.bg0, on), 1.3f);
+    const auto ink = t.silkInkQuiet.interpolatedWith (t.text, juce::jmax (over, 0.5f * lit)).interpolatedWith (t.bg0, on);
+    st::icons::draw (g, st::icons::Icon::headphones, juce::Rectangle<float> (13.2f, 13.2f).withCentre ({ d.getX() + 14.6f, d.getCentreY() }), ink, 1.3f);
+    g.setFont (st::fonts::semibold (12.0f));
+    g.setColour (ink);
+    g.drawText ("Delta", d.withTrimmedLeft (25.6f), juce::Justification::centredLeft, false);
     if (on > 0.01f)
     {
         const auto font = st::fonts::semibold (10.65f);
-        const juce::String text ("Delta: only what is removed");
+        const juce::String text ("Only what is removed");
         const auto chip = juce::Rectangle<float> (lineStart, r.getCentreY() - 22.0f, st::fonts::stringWidth (font, text) + 12.0f, 14.4f);
         g.setColour (t.bg1.withAlpha (0.62f * on));
         g.fillRoundedRectangle (chip, 7.2f);
@@ -261,7 +264,7 @@ void WaveDisplay::mouseMove (const juce::MouseEvent& e)
 {
     const bool line = overLine (e.position);
     const bool ro = readoutBounds().expanded (4.0f).contains (e.position) || deltaBounds().expanded (3.0f).contains (e.position);
-    const bool dl = (ro || hoverReadout) && deltaBounds().expanded (2.0f).contains (e.position);
+    const bool dl = deltaBounds().expanded (2.0f).contains (e.position);
     if (line != hoverLine || ro != hoverReadout || dl != hoverDelta) { hoverLine = line; hoverReadout = ro; hoverDelta = dl; repaint(); }
     setMouseCursor (dl ? juce::MouseCursor::PointingHandCursor : (line ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor));
     setTooltip (dl ? juce::String ("Delta: hear only what is being removed. Click to switch it on / off, or press and hold to listen until you let go "
@@ -277,11 +280,10 @@ void WaveDisplay::mouseExit (const juce::MouseEvent&)
     repaint();
 }
 
-void WaveDisplay::beginThresholdDrag (float y)
+void WaveDisplay::beginThresholdDrag()
 {
     dragging = true;
     dragStartDb = threshold();
-    dragStartY = y;
     proc.undoManager.beginNewTransaction ("Threshold");
     proc.param (ids::threshold).beginChangeGesture();
 }
@@ -305,8 +307,8 @@ void WaveDisplay::endThresholdDrag()
 void WaveDisplay::mouseDown (const juce::MouseEvent& e)
 {
     if (entry != nullptr) { entry.reset(); repaint(); }
-    const bool onDelta = (hoverReadout || raw (proc, ids::delta) > 0.5f) && deltaBounds().expanded (2.0f).contains (e.position);
-    if (onDelta)
+    trail.begin (e);
+    if (deltaBounds().expanded (2.0f).contains (e.position))
     {
         // press: Delta on now; a long press ends when released, a click toggles
         deltaWasOn = raw (proc, ids::delta) > 0.5f;
@@ -317,8 +319,6 @@ void WaveDisplay::mouseDown (const juce::MouseEvent& e)
             auto& p = proc.param (ids::delta);
             p.beginChangeGesture(); p.setValueNotifyingHost (1.0f); p.endChangeGesture();
         }
-        dragStartDb = threshold();
-        dragStartY = e.position.y;
         return;
     }
     if (! overLine (e.position)) return;
@@ -328,21 +328,14 @@ void WaveDisplay::mouseDown (const juce::MouseEvent& e)
         p.beginChangeGesture(); p.setValueNotifyingHost (p.getDefaultValue()); p.endChangeGesture();
         return;
     }
-    beginThresholdDrag (e.position.y);
+    beginThresholdDrag();
 }
 
 void WaveDisplay::mouseDrag (const juce::MouseEvent& e)
 {
-    const float dbPerPx = dbRange / getPlot().getHeight() * (e.mods.isShiftDown() ? 0.2f : 1.0f);
-    if (deltaHeld)
-    {
-        // dragging while holding Delta moves the threshold
-        if (! dragging && std::abs (e.position.y - dragStartY) > 3.0f) beginThresholdDrag (dragStartY);
-        if (dragging) setThreshold (dragStartDb - (e.position.y - dragStartY) * dbPerPx);
-        return;
-    }
-    if (! dragging) return;
-    setThreshold (dragStartDb - (e.position.y - dragStartY) * dbPerPx);
+    const float way = trail.move (e).y;     // the line stays under the pointer
+    if (deltaHeld && ! dragging && std::abs (e.position.y - e.mouseDownPosition.y) > 3.0f) beginThresholdDrag();   // also while holding Delta
+    if (dragging) setThreshold (dragStartDb - way * dbRange / getPlot().getHeight());
 }
 
 void WaveDisplay::mouseUp (const juce::MouseEvent&)
@@ -370,12 +363,8 @@ void WaveDisplay::mouseDoubleClick (const juce::MouseEvent& e)
 
 void WaveDisplay::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (! overLine (e.position)) return;
-    const float step = e.mods.isShiftDown() ? 0.05f : 0.25f;
-    auto& p = proc.param (ids::threshold);
-    p.beginChangeGesture();
-    setThreshold (threshold() + (w.deltaY > 0 ? step : -step));
-    p.endChangeGesture();
+    // (the line may have moved away from under the pointer since the first notch)
+    if (! dragging && (hoverLine || overLine (e.position))) wheelTurn.turn (proc.param (ids::threshold), &proc.undoManager, e, w);
 }
 
 void WaveDisplay::showEntry()

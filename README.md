@@ -35,7 +35,7 @@ or copy `ST Master.vst3` to `~/.vst3/`.
 1. Put ST Master last on your master bus.
 2. Set **Out** (bottom right) to your ceiling: -1.00 for streaming, -0.10 to -0.30 for CD or club. Turn on
    **True Peak** when inter-sample peaks must stay under it too.
-3. Play the loudest part and drag the dotted **threshold** line down until red appears at the top of the waveform.
+3. Play the loudest part and drag the **threshold** line down until red appears at the top of the waveform.
    With **1:1** off the track gets louder as you go; turn 1:1 on to judge the sound at the same level.
 4. Move **Balance**: down for cleaner limiting, up for more punch and loudness. Click **Delta** beside the threshold
    readout to hear only what is being removed.
@@ -79,12 +79,18 @@ when you change other settings.
 
 ## Controls
 
-- **Threshold** (-30 to 0 dB): the dotted line. Drag it or its readout, Shift for fine, double-click the readout to
-  type (4 = -4.00 dB), Cmd-click (Ctrl-click on Windows) to reset. **Delta** (next to the readout): click to toggle, press and
-  hold to listen while held, drag while holding to move the threshold.
+- **Threshold** (-30 to 0 dB): the line across the display, or its readout. Anywhere along it: drag, Shift for fine, the wheel
+  (0.2 dB a notch), double-click to type (4 = -4.00 dB), Cmd-click (Ctrl-click on Windows and Linux) or Alt-click to reset,
+  right-click for its menu.
+- **Delta** (next to the readout): click to toggle, press and hold to listen while held, drag while holding to move the
+  threshold. It plays what the limiter and the clipper take away, as loud as it was in the input (after **In**): without the
+  threshold's make-up gain and **Out**, so it is the same with 1:1 on or off. What True Peak and the ceiling guard trim at the
+  very end is not in it.
+  Presets and A/B leave Delta and Bypass as they are, with or without Global Lock, and Bypass wins over Delta.
 - **Balance** (0 to 100 %, default 50), **Smooth** (0.083 to 3 ms), **Release** (0.10 to 0.40 ms),
   **Transients** and **Sustain** links (0 to 100 %, chained by default; click the chain to set them separately).
-- Footer: **Oversampling** (off to 64x), **Lookahead** of the limiter (1.9, 3, 5 or 10 ms: longer = cleaner bass), **True Peak**, **Dither** (16 to 24 bit; noise shaping None, Basic,
+- Footer: **Oversampling** (off to 64x) and **Lookahead** of the limiter (1.9, 3, 5 or 10 ms: longer = cleaner bass), both out of
+  the wheel's reach because they change the latency, **True Peak**, **Dither** (16 to 24 bit; noise shaping None, Basic,
   Optimized or Weighted; never above the ceiling; silent after half a second of digital silence), **DC** filter,
   **1:1** (no make-up: peaks land at threshold + Out), **EXT** (side-chain input drives the gain reduction),
   **Global Lock** (presets change only the sound controls and keep levels and output settings), **In**, **Out**,

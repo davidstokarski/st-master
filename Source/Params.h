@@ -48,7 +48,7 @@ int ditherBits (int choice) noexcept;
 
 /** Parameters Global Lock keeps when a preset loads (levels and the output stage; the sound controls change). */
 juce::StringArray getGlobalLockParameters();
-/** Parameters that belong to the session, never to a preset or an A/B slot. */
+/** Parameters that belong to the session, never to a preset or an A/B slot: EXT, Delta and Bypass. */
 juce::StringArray getSessionParameters();
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

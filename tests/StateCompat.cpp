@@ -583,7 +583,7 @@ void testPresets (const Released& rel)
     }
 
     // a user preset, loaded over another session: Global Lock decides what it changes
-    const juce::StringArray session_ { ids::external };
+    const auto session_ = getSessionParameters();    // EXT; Delta and Bypass since 2027 (before, a preset switched them off without the lock)
     for (auto* before : { "dense", "window_small" })   // Global Lock off, on
     {
         const auto what = juce::String ("user preset over ") + before;
@@ -600,7 +600,7 @@ void testPresets (const Released& rel)
         for (auto& r : rel.params) if (! kept.contains (r.id)) changed.add (r.id);
         expectValues (q, rel, rel.states.at ("preset_saved"), what + " has the old values", kReloadTolerance, kept);
         if (q.isGlobalLock()) expectValues (q, rel, rel.states.at (before), what + " keeps the levels and the output stage", kReloadTolerance, changed);
-        else check (std::abs (q.param (ids::external).getValue() - rel.states.at (before).value.at (ids::external)) < 1.0e-6, what + " keeps EXT");
+        else for (auto& id : session_) check (std::abs (q.param (id).getValue() - rel.states.at (before).value.at (id)) < 1.0e-6, what + " keeps " + id);
         expectUi (q, Saved (session (before)), what + " leaves the window alone");
         check (q.presets.getCurrentName() == "My Master", what + " name");
         st::pumpMessages (0.01);
@@ -621,7 +621,7 @@ void testPresets (const Released& rel)
         Tally t ("factory preset " + old.name);
         for (auto& r : rel.params)
         {
-            if (r.id == ids::external) continue;
+            if (session_.contains (r.id)) continue;
             const auto it = old.values.find (r.id);
             const double v = it == old.values.end() ? r.defPlain : it->second;
             t.isNear (p.apvts.getRawParameterValue (r.id)->load(), v, plainTolerance (r, v, kReloadTolerance), r.id);
@@ -655,7 +655,7 @@ void testPresetFolder (const Released& rel)
         load (p, session ("dense"));   // Global Lock off
         st::pumpMessages (0.02);
         check (found && p.presets.loadPreset (i), "it loads from the list");
-        expectValues (p, rel, rel.states.at ("preset_saved"), "user preset from the old version's folder", kReloadTolerance, { ids::external });
+        expectValues (p, rel, rel.states.at ("preset_saved"), "user preset from the old version's folder", kReloadTolerance, getSessionParameters());
     }
     presetRoot.deleteRecursively();   // the one made above, in the spare home
    #else
@@ -752,7 +752,57 @@ void testOddStates (const Released& rel)
 }
 
 //==============================================================================
-/** The same samples come out as from the released version: every block on the same CPU type, else the kept pieces closely. */
+float raw (StMasterProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); }
+/** What the engine multiplies its output by after the dynamics. */
+float makeUp (StMasterProcessor& p) { return juce::Decibels::decibelsToGain (raw (p, ids::output) - (raw (p, ids::unityGain) > 0.5f ? 0.0f : raw (p, ids::threshold))); }
+
+/** What a released version would have played, by this build's samples: it put the make-up and Out on Delta too, and played that as loud
+    as 20 dB over its level in the input. Everything else in the sound is unchanged, so their gain on the part that is Delta is all
+    that has to be added. */
+std::vector<float> withOldMakeUp (const compat::RenderSpec& spec, const juce::MemoryBlock& state, const compat::Rendered& now)
+{
+    StMasterProcessor p;
+    load (p, state);
+    if (raw (p, ids::bypass) > 0.5f || (raw (p, ids::delta) < 0.5f && ! spec.automation)) return now.kept;
+
+    st::dsp::LinearSmoother gain, share;
+    for (auto [s, v] : { std::pair { &gain, makeUp (p) }, std::pair { &share, raw (p, ids::delta) } })
+    {
+        s->prepare (spec.rate, 20.0);
+        s->setCurrentAndTarget (v);
+    }
+    compat::set (p, ids::delta, 1.0f);        // Delta alone: until the automation has switched it off again, which is after the block that counts
+    int latency = 0;
+    const auto delta = compat::render (spec, save (p), false, latency, st::pumpMessages);
+    compat::set (p, ids::delta, share.getTarget());
+
+    dsp::CeilingGuard guard;
+    guard.prepare (spec.rate, spec.channels);
+    std::vector<float> gains ((size_t) guard.getLatency(), gain.getCurrent()), old (now.kept);      // the guard comes after the gain
+    for (int b = 0, k = 0; b < compat::kRenderBlocks; ++b)
+    {
+        if (spec.automation) compat::automate (b, [&p] (const char* id, float v) { p.param (id).setValueNotifyingHost (v); });
+        gain.setTarget (makeUp (p));
+        share.setTarget (raw (p, ids::delta));
+        const bool kept = std::find (std::begin (compat::kKeptBlocks), std::end (compat::kKeptBlocks), b) != std::end (compat::kKeptBlocks);
+        for (int i = 0; i < spec.block; ++i)
+        {
+            const float on = share.getNext(), g = gains[gains.size() - (size_t) guard.getLatency()];
+            gains.push_back (gain.getNext());
+            if (kept && i < compat::kKeptSamples)
+                for (int c = 0; c < spec.channels; ++c)
+                {
+                    const auto at = (size_t) ((k * spec.channels + c) * compat::kKeptSamples + i);
+                    old[at] += on * (g - 1.0f) * delta.kept[at];
+                    if (raw (p, ids::dither) > 0.0f) old[at] = juce::jlimit (-1.0f, 1.0f, old[at]);     // the dither cut Delta off there
+                }
+        }
+        k += kept ? 1 : 0;
+    }
+    return old;
+}
+
+/** The same samples come out as from the released version, with its make-up on Delta: every block on the same CPU type, else the kept pieces closely. */
 void testSound (const Released& rel)
 {
     std::cout << "  sound (with a tolerance)\n";
@@ -780,10 +830,11 @@ void testSound (const Released& rel)
             if (! sameLength) continue;
 
             double sum = 0.0, diff = 0.0;
+            const auto kept = withOldMakeUp (spec, session (spec.state), now);
             for (size_t i = 0; i < length; ++i)
             {
                 sum += (double) old[i] * old[i];
-                diff += ((double) now.kept[i] - old[i]) * ((double) now.kept[i] - old[i]);
+                diff += ((double) kept[i] - old[i]) * ((double) kept[i] - old[i]);
             }
             check (sum > 0.0, what + ": the reference isn't silent");
             const double db = diff > 0.0 ? 10.0 * std::log10 (diff / juce::jmax (1.0e-20, sum)) : -999.0;
@@ -1052,7 +1103,8 @@ void testOldBinary (const Released& rel)
         const auto name = "setting " + juce::String (i);
         latencies.isNear (latency, fresh.latency(), 0.0, name);
         if (was.peak < 1.0e-4f) ++silent;
-        for (size_t k = 0; k < now.kept.size(); ++k) sound.isNear (now.kept[k], was.kept[k], 1.0e-3 * juce::jmax (1.0f, was.peak), name);
+        const auto kept = withOldMakeUp (spec, blob, now);
+        for (size_t k = 0; k < kept.size(); ++k) sound.isNear (kept[k], was.kept[k], 1.0e-3 * juce::jmax (1.0f, was.peak), name);
     }
     check (silent == 0, "the random settings can be heard");
     std::cout << "    random settings: " << sound.count - sound.bad << " of " << sound.count << (sameArithmetic ? " blocks identical\n" : " samples close enough\n");

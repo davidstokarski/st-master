@@ -65,6 +65,7 @@ struct Snapshotter : juce::Timer
             if (index >= jobs.size()) { stopTimer(); juce::JUCEApplicationBase::quit(); return; }
             p.setGlobalLock (false);   // a full reset between jobs, then the default lock
             p.presets.loadPreset (0);
+            for (auto& id : getSessionParameters()) setParam (p, id, 0.0f);      // no preset touches these
             p.setGlobalLock (true);
             p.uiState.setProperty ("loudnessOpen", false, nullptr);
             setParam (p, ids::threshold, -6.0f);

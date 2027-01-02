@@ -18,11 +18,11 @@ int ditherBits (int choice) noexcept
 
 juce::StringArray getGlobalLockParameters()
 {
-    return { ids::threshold, ids::inputGain, ids::output, ids::unityGain, ids::delta, ids::bypass, ids::oversampling,
-             ids::lookahead, ids::truePeak, ids::dcFilter, ids::dither, ids::noiseShaping };
+    return { ids::threshold, ids::inputGain, ids::output, ids::unityGain, ids::oversampling, ids::lookahead,
+             ids::truePeak, ids::dcFilter, ids::dither, ids::noiseShaping };
 }
 
-juce::StringArray getSessionParameters() { return { ids::external }; }
+juce::StringArray getSessionParameters() { return { ids::external, ids::delta, ids::bypass }; }
 
 namespace
 {

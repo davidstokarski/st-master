@@ -184,26 +184,6 @@ void Engine::processChunk (juce::AudioBuffer<float>& main, const juce::AudioBuff
         else if (const float g = gain.getCurrent(); ! juce::exactlyEqual (g, 1.0f))
             for (int c = 0; c < nc; ++c) juce::FloatVectorOperations::multiply (b.getWritePointer (c), g, n);
     };
-    const auto scaleTwo = [n, nc] (st::dsp::LinearSmoother& gain, juce::AudioBuffer<float>& b1, juce::AudioBuffer<float>& b2)
-    {
-        if (gain.isSmoothing())
-        {
-            float* a0 = b1.getWritePointer (0); float* a1 = nc > 1 ? b1.getWritePointer (1) : nullptr;
-            float* d0 = b2.getWritePointer (0); float* d1 = nc > 1 ? b2.getWritePointer (1) : nullptr;
-            for (int i = 0; i < n; ++i)
-            {
-                const float g = gain.getNext();
-                a0[i] *= g; d0[i] *= g;
-                if (a1 != nullptr) { a1[i] *= g; d1[i] *= g; }
-            }
-        }
-        else if (const float g = gain.getCurrent(); ! juce::exactlyEqual (g, 1.0f))
-            for (int c = 0; c < nc; ++c)
-            {
-                juce::FloatVectorOperations::multiply (b1.getWritePointer (c), g, n);
-                juce::FloatVectorOperations::multiply (b2.getWritePointer (c), g, n);
-            }
-    };
 
     scaleOne (inGain, main);
     if (inputMeter != nullptr) inputMeter->push (main.getArrayOfReadPointers(), nc, n);
@@ -256,11 +236,11 @@ void Engine::processChunk (juce::AudioBuffer<float>& main, const juce::AudioBuff
         oversampler.processDown (mainBlock);
     }
 
-    // 3) Delta = what the dynamics took away (dry aligned to here minus processed) — skipped when Delta listen is inactive
+    // 3) Delta = what the dynamics took away (dry aligned to here minus processed), before the make-up: it is as loud as it was in
+    //    the input, whatever the threshold and 1:1 do. Skipped when Delta listen is inactive
     dryDelay.process (dry, n);
     const bool deltaActive = s.delta || deltaAmount.isSmoothing() || deltaAmount.getCurrent() > 0.0f;
     if (deltaActive)
-    {
         for (int c = 0; c < nc; ++c)
         {
             auto* d = deltaBuf.getWritePointer (c);
@@ -268,12 +248,7 @@ void Engine::processChunk (juce::AudioBuffer<float>& main, const juce::AudioBuff
             const auto* y = main.getReadPointer (c);
             for (int i = 0; i < n; ++i) d[i] = x[i] - y[i];
         }
-        scaleTwo (makeup, main, deltaBuf);
-    }
-    else
-    {
-        scaleOne (makeup, main);
-    }
+    scaleOne (makeup, main);
 
     // 4) ceiling guard
     float guardGain[2] = { 1.0f, 1.0f };

@@ -247,7 +247,7 @@ static void testLatencyAndNulls()
                 err = juce::jmax (err, std::abs (out.getSample (c, i) - in.getSample (c, i - lat)));
         check (err < 1.0e-5f, "bypass nulls with the delayed input (" + juce::String (err) + ")");
     }
-    // Delta + wet (with 1:1, so no make-up) = dry
+    // Delta + wet (with 1:1 and Out at 0: nothing to take off the output first) = dry
     {
         auto wet = makeProcessor(), del = makeProcessor();
         for (auto* p : { wet.get(), del.get() })
@@ -266,6 +266,145 @@ static void testLatencyAndNulls()
         check (err < 2.0e-3f, "wet + delta = dry (" + juce::String (err) + ")");
         check (peakDb (b, 24000) > -40.0f, "delta carries what was removed");
     }
+}
+
+/** Delta alone: as loud as it was in the input, whatever the make-up, Out, 1:1, oversampling and Lookahead do; even while the
+    threshold moves; what the meters show is what is played; and presets and A / B leave it and Bypass alone. */
+static void testDelta()
+{
+    std::cout << "Delta: at the level of the input, without make-up\n";
+    const auto in = music (48000.0, 3.0, 1.4f);
+    auto make = [] (int os, int look, float threshold, bool unity, float out, bool delta, float balance = 60.0f)
+    {
+        auto p = makeProcessor();
+        setParam (*p, ids::oversampling, (float) os);
+        setParam (*p, ids::lookahead, (float) look);
+        p->applyPendingChanges();
+        setParam (*p, ids::threshold, threshold);
+        setParam (*p, ids::unityGain, unity ? 1.0f : 0.0f);
+        setParam (*p, ids::output, out);
+        setParam (*p, ids::balance, balance);
+        setParam (*p, ids::delta, delta ? 1.0f : 0.0f);
+        return p;
+    };
+    auto rmsDb = [] (const juce::AudioBuffer<float>& b) { return juce::Decibels::gainToDecibels (b.getRMSLevel (0, 24000, b.getNumSamples() - 24000)); };
+    for (int look = 0; look < limits::numLookahead; ++look)
+    {
+        float peak = 0.0f, rms = 0.0f;       // without oversampling
+        for (int os = 0; os < limits::numOversampling; ++os)
+        {
+            const auto what = getOversamplingNames()[os] + ", " + getLookaheadNames()[look];
+            const auto b = run (*make (os, look, -9.0f, false, -1.0f, true), in), c = run (*make (os, look, -9.0f, true, -6.0f, true), in);
+            float apart = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 4800; i < in.getNumSamples(); ++i) apart = juce::jmax (apart, std::abs (b.getSample (ch, i) - c.getSample (ch, i)));
+            check (juce::exactlyEqual (apart, 0.0f), what + ": Delta is the same with the make-up, with 1:1 and at any Out");
+            const float pk = peakDb (b, 24000), level = rmsDb (b);
+            if (os == 0) { peak = pk; rms = level; }
+            check (pk < peakDb (in) && pk > -6.0f && std::abs (pk - peak) < 1.5f && std::abs (level - rms) < 0.8f,
+                   what + ": peak " + juce::String (pk, 2) + ", RMS " + juce::String (level, 2) + " dB, without oversampling " + juce::String (peak, 2) + ", " + juce::String (rms, 2));
+        }
+    }
+
+    // the output without its make-up + Delta = the input, at every oversampling. Through EXT with the input as its own key: the same work
+    // without the guard, which trims what the oversampling filters overshoot and is not in Delta
+    for (int look = 0; look < limits::numLookahead; ++look)
+        for (int os = 0; os < limits::numOversampling; ++os)
+        {
+            dsp::EngineSettings s;
+            s.hybrid.thresholdDb = -9.0f;
+            s.hybrid.balance = 0.6f;
+            s.outputDb = -1.0f;
+            s.external = true;
+            dsp::Engine wet, del;
+            for (auto* e : { &wet, &del })
+            {
+                e->setOversampling (os);
+                e->setLookahead (look);
+                s.delta = e == &del;
+                e->setSettings (s);
+                e->prepare (48000.0, 256, 2);
+            }
+            const int lat = wet.getLatencySamples();
+            float err = 0.0f;
+            juce::AudioBuffer<float> a (2, 256), b (2, 256), key (2, 256);
+            for (int pos = 0; pos + 256 <= 48000; pos += 256)
+            {
+                for (int c = 0; c < 2; ++c) for (auto* x : { &a, &b, &key }) x->copyFrom (c, 0, in, c, pos, 256);
+                wet.process (a, &key, 256);
+                del.process (b, &key, 256);
+                for (int c = 0; c < 2; ++c)
+                    for (int i = juce::jmax (0, 4800 - pos); i < 256; ++i)
+                        err = juce::jmax (err, std::abs (a.getSample (c, i) * juce::Decibels::decibelsToGain (-8.0f) + b.getSample (c, i) - in.getSample (c, pos + i - lat)));
+            }
+            check (err < 1.0e-4f, getOversamplingNames()[os] + ", " + getLookaheadNames()[look] + ": the output less 8 dB + Delta = the input (" + juce::String (err, 7) + ")");
+        }
+
+    // the threshold on the move, as fast as a hand drags it: Delta has no steps that the output at 1:1 doesn't have
+    for (const float balance : { 0.0f, 50.0f, 100.0f })
+    {
+        juce::AudioBuffer<float> tone (2, 48000);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < 48000; ++i) tone.setSample (c, i, 0.9f * std::sin (juce::MathConstants<float>::twoPi * 100.0f * (float) i / 48000.0f));
+        auto steepest = [&] (float from, float to, bool delta)
+        {
+            auto p = make (0, 0, from, ! delta, 0.0f, delta, balance);
+            juce::AudioBuffer<float> buf (2, 128);
+            juce::MidiBuffer midi;
+            float most = 0.0f, x1 = 0.0f, x2 = 0.0f;
+            for (int pos = 0; pos + 128 <= 48000; pos += 128)
+            {
+                setParam (*p, ids::threshold, from + (to - from) * juce::jlimit (0.0f, 1.0f, (float) (pos - 12000) / 24000.0f));
+                for (int c = 0; c < 2; ++c) buf.copyFrom (c, 0, tone, c, pos, 128);
+                p->processBlock (buf, midi);
+                for (int i = 0; i < 128; ++i)
+                {
+                    const float x = buf.getSample (0, i);
+                    if (pos > 6000) most = juce::jmax (most, std::abs (x - 2.0f * x1 + x2));
+                    x2 = std::exchange (x1, x);
+                }
+            }
+            return most;
+        };
+        for (const auto [from, to] : { std::pair { -2.0f, -20.0f }, std::pair { -20.0f, -2.0f } })
+        {
+            const float delta = steepest (from, to, true), wet = steepest (from, to, false);
+            check (delta < 1.15f * wet + 2.0e-4f, "the threshold moves to " + juce::String (to) + " dB at balance " + juce::String (balance) + ": Delta's steepest turn is "
+                                                 + juce::String (delta, 5) + ", the output's " + juce::String (wet, 5));
+        }
+    }
+
+    // the OUT meter reads what is played
+    {
+        auto p = make (0, 0, -9.0f, false, 0.0f, true);
+        p->outputMeter.read();
+        const auto out = run (*p, in);
+        const float shown = juce::Decibels::gainToDecibels (juce::jmax (p->outputMeter.read().peak[0], p->outputMeter.read().peak[1]));
+        check (std::abs (shown - peakDb (out)) < 0.01f && shown < peakDb (in), "the OUT meter shows Delta's peak: " + juce::String (shown, 2) + " dB, in " + juce::String (peakDb (in), 2));
+    }
+
+    // presets, A / B: both stay as they are, with Global Lock or without it; the session keeps them
+    for (const bool on : { true, false })
+        for (const bool lock : { true, false })
+        {
+            auto p = makeProcessor();
+            const auto what = juce::String (on ? "on" : "off") + (lock ? ", Global Lock" : "");
+            p->setGlobalLock (lock);
+            auto both = [&] (bool now) { return (p->param (ids::delta).getValue() > 0.5f) == now && (p->param (ids::bypass).getValue() > 0.5f) == now; };
+            auto set = [&] (bool now) { for (auto& id : { ids::delta, ids::bypass }) setParam (*p, id, now ? 1.0f : 0.0f); };
+            set (on);
+            p->presets.loadPreset (3);
+            check (both (on), "a preset leaves Delta and Bypass alone: " + what);
+            check (! p->presets.isModified(), "and is not changed by them: " + what);
+            p->ab.select (1);
+            set (! on);
+            p->ab.select (0);
+            check (both (! on), "so does A / B: " + what);
+            juce::MemoryBlock saved;
+            p->getStateInformation (saved);
+            set (on);
+            p->setStateInformation (saved.getData(), (int) saved.getSize());
+            check (both (! on), "the session keeps them: " + what);
+        }
 }
 
 static void testUnityAndGain()
@@ -1287,6 +1426,7 @@ static int runTests()
     testCeiling();
     testTruePeak();
     testLatencyAndNulls();
+    testDelta();
     testSampleRates();
     testUnityAndGain();
     testBalanceShape();

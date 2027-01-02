@@ -12,7 +12,7 @@ struct EngineSettings
     float inputDb = 0.0f;
     float outputDb = 0.0f;      // the ceiling ("Out")
     bool unityGain = false;     // 1:1: no make-up, peaks land at threshold + out
-    bool delta = false;         // output what the dynamics remove
+    bool delta = false;         // output what the dynamics remove, at its level in the input: no make-up, no Out
     bool truePeak = false;
     bool dcFilter = false;
     int ditherBits = 0;         // 0 = off

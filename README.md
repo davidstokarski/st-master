@@ -74,7 +74,7 @@ What the clipper takes stays distortion, so it does less above Balance 50 % and 
 
 After the downsampling filters a short **ceiling guard** (1 ms lookahead, on sample peaks or on 4x-interpolated true
 peaks) makes sure nothing passes the ceiling, then dither is the very last step. Latency only depends on oversampling and
-Lookahead (6.1 ms with oversampling off and the shortest Lookahead at 48 kHz, 14.2 ms with the longest), so nothing moves
+Lookahead (6.0 ms with oversampling off and the shortest Lookahead at 48 kHz, 14.1 ms with the longest), so nothing moves
 when you change other settings.
 
 ## Controls

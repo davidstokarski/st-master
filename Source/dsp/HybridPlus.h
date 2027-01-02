@@ -21,10 +21,10 @@ struct HybridSettings
 
     Two gain computers feed one final smoothing stage:
 
-    1. A lookahead limiter (2 ms): sliding minimum of the required gain reduction over the window, a moving average
-       over the same window (the gain reaches full depth exactly at the peak, a symmetric ramp either side), then a
-       short one-pole release. Its gain reduction is split into a slow "sustain" part and a fast "transient" part, each
-       with its own stereo link.
+    1. A lookahead limiter: sliding minimum of the required gain reduction over the hold, a moving average over the
+       lookahead window (the gain reaches full depth exactly at the peak, with an even ramp either side), then a short
+       one-pole release. Its gain reduction is split into a slow "sustain" part and a fast "transient" part, each with
+       its own stereo link.
     2. A clipper on what the limiter left over: per sample, whatever still exceeds the threshold.
 
     Their product goes through the Smooth window (sliding minimum + moving average again), so clipping becomes a short
@@ -37,15 +37,22 @@ struct HybridSettings
     - 50..100 %: the limiter takes only (1 - (b - 0.5) / 0.5) of the remaining reduction (in dB): at 100 % pure
       clipping.
 
-    Latency = limiter window + the largest smooth window (both fixed, in samples at the processing rate). */
+    The limiter's gain recovers within a half-wave of the bass, which is distortion, unless the hold reaches from one
+    crest to the next: with the shortest lookahead it does so from 263 Hz up. The longer ones hold twice their window
+    (the hold costs no latency): steady down to 83, 50 and 25 Hz.
+
+    Latency = lookahead + the largest smooth window (both fixed, in samples at the processing rate). */
 class HybridPlus
 {
 public:
-    static constexpr float limiterWindowMs = 1.9f;
+    struct Lookahead { float windowMs, holdMs; };
+    static constexpr std::array<Lookahead, 4> lookaheads { { { 1.9f, 1.9f }, { 3.0f, 6.0f }, { 5.0f, 10.0f }, { 10.0f, 20.0f } } };
+    /** The latency with one of `lookaheads`, in base-rate samples. */
+    static int latencyFor (double baseRate, int lookahead) noexcept { return samplesFor (lookaheads[(size_t) lookahead].windowMs, baseRate) + samplesFor (smoothMaxMs, baseRate); }
 
-    /** `windowScale`: integer oversampling factor; windows are factor * (base-rate samples), so the latency in base
-        samples is an integer at every factor. */
-    void prepare (double baseRate, int factor, int numChannels);
+    /** `factor`: integer oversampling factor; windows are factor * (base-rate samples), so the latency in base samples is
+        an integer at every factor. `lookahead`: index into `lookaheads`. Takes the settings back to their defaults. */
+    void prepare (double baseRate, int factor, int numChannels, int lookahead = 0);
     void reset() noexcept;
     void setSettings (const HybridSettings&) noexcept;
 
@@ -67,6 +74,8 @@ public:
 
 private:
     static constexpr int kPiece = 256;   // samples worked on at once
+    static constexpr float smoothMaxMs = 3.0f;
+    static int samplesFor (float ms, double sampleRate) noexcept { return juce::jmax (1, juce::roundToInt (ms * 0.001 * sampleRate)); }
     void processPiece (float* const* main, const float* const* key, int numChannels, int n, float* minGain) noexcept;
 
     struct Channel
@@ -79,7 +88,7 @@ private:
     std::array<Channel, 2> ch;
     int channels = 2, factor = 1;
     double rate = 48000.0;
-    int limW = 96, smoothW = 4, smoothMaxW = 144;
+    int limW = 96, holdW = 96, smoothW = 4, smoothMaxW = 144;
 
     // derived settings
     float tLin = 1.0f, tDb = 0.0f, blend = 0.0f, lpCoef = 1.0f, limShare = 1.0f, relCoef = 0.0f, susCoef = 0.0f;

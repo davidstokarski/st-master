@@ -37,16 +37,18 @@ or copy `ST Master.vst3` to `~/.vst3/`.
    **True Peak** when inter-sample peaks must stay under it too.
 3. Play the loudest part and drag the dotted **threshold** line down until red appears at the top of the waveform.
    With **1:1** off the track gets louder as you go; turn 1:1 on to judge the sound at the same level.
-4. Move **Balance**: down for cleaner limiting, up for more punch and loudness. Rest the pointer on the threshold
-   readout and click the headphones (**Delta**) to hear only what is being removed.
+4. Move **Balance**: down for cleaner limiting, up for more punch and loudness. Click **Delta** beside the threshold
+   readout to hear only what is being removed.
+5. If the bass gets rough when you push it, raise **Lookahead** (bottom left).
 
 ## How it works
 
 Two gain computers feed one final smoothing stage, at the oversampled rate:
 
-- a **lookahead limiter** (1.9 ms): sliding minimum of the needed gain reduction, a moving average over the same
-  window (full depth exactly at the peak), then the short **Release**. Its reduction is split into a slow *sustain*
-  part and a fast *transient* part, each with its own stereo link (**Sustain**, **Transients**, chained by default);
+- a **lookahead limiter** (**Lookahead**, 1.9 to 10 ms): sliding minimum of the needed gain reduction, a moving average
+  over the window (full depth exactly at the peak), then the short **Release**. Its reduction is split into a slow
+  *sustain* part and a fast *transient* part, each with its own stereo link (**Sustain**, **Transients**, chained by
+  default);
 - a **clipper** on whatever still exceeds the threshold, per sample and per channel.
 
 Their product passes through the **Smooth** window (sliding minimum + moving average again), so clipping is a very
@@ -55,18 +57,34 @@ how much the limiter does: up to 25 % it does everything (clean); from 25 to 50 
 low-passed (first order, ~20 kHz down to 7 kHz), so high-frequency peaks (snare crack, cymbals) are clipped and the
 low end is limited; above 50 % a growing share of all the reduction goes to the clipper, until 100 % is pure clipping.
 
+A limiter distorts bass when its gain recovers between one crest of the wave and the next, which are 10 ms apart at
+50 Hz. With 1.9 ms it does; the longer windows hold the gain for twice their length before it recovers, so it stays still
+down to about 80 Hz (3 ms), 50 Hz (5 ms) and 25 Hz (10 ms). Distortion of a sine 6 dB over the threshold, at Balance
+50 % (at 0 % it is the same or lower):
+
+| Lookahead | 41 Hz | 50 Hz | 100 Hz |
+|---|---|---|---|
+| 1.9 ms (the default) | -17 dB | -18 dB | -25 dB |
+| 3 ms | -28 dB | -34 dB | -95 dB |
+| 5 ms | -54 dB | -110 dB | -95 dB |
+| 10 ms | -115 dB | -110 dB | -95 dB |
+
+The price is latency and a little loudness: in a made-up mix with a loud bass, 6 dB over the threshold, 0.1, 0.3 and 0.4 LU.
+What the clipper takes stays distortion, so it does less above Balance 50 % and nothing at 100 %.
+
 After the downsampling filters a short **ceiling guard** (1 ms lookahead, on sample peaks or on 4x-interpolated true
-peaks) makes sure nothing passes the ceiling, then dither is the very last step. Latency is fixed for each
-oversampling setting (6.1 ms with oversampling off at 48 kHz), so nothing moves when you change other settings.
+peaks) makes sure nothing passes the ceiling, then dither is the very last step. Latency only depends on oversampling and
+Lookahead (6.1 ms with oversampling off and the shortest Lookahead at 48 kHz, 14.2 ms with the longest), so nothing moves
+when you change other settings.
 
 ## Controls
 
 - **Threshold** (-30 to 0 dB): the dotted line. Drag it or its readout, Shift for fine, double-click the readout to
-  type (4 = -4.00 dB), Cmd-click (Ctrl-click on Windows) to reset. **Delta** (headphones next to the readout): click to toggle, press and
+  type (4 = -4.00 dB), Cmd-click (Ctrl-click on Windows) to reset. **Delta** (next to the readout): click to toggle, press and
   hold to listen while held, drag while holding to move the threshold.
 - **Balance** (0 to 100 %, default 50), **Smooth** (0.083 to 3 ms), **Release** (0.10 to 0.40 ms),
   **Transients** and **Sustain** links (0 to 100 %, chained by default; click the chain to set them separately).
-- Footer: **Oversampling** (off to 64x), **True Peak**, **Dither** (16 to 24 bit; noise shaping None, Basic,
+- Footer: **Oversampling** (off to 64x), **Lookahead** of the limiter (1.9, 3, 5 or 10 ms: longer = cleaner bass), **True Peak**, **Dither** (16 to 24 bit; noise shaping None, Basic,
   Optimized or Weighted; never above the ceiling; silent after half a second of digital silence), **DC** filter,
   **1:1** (no make-up: peaks land at threshold + Out), **EXT** (side-chain input drives the gain reduction),
   **Global Lock** (presets change only the sound controls and keep levels and output settings), **In**, **Out**,

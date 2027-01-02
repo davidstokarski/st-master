@@ -164,7 +164,7 @@ public:
 
 private:
     StMasterProcessor& proc;
-    st::Dropdown oversampling;
+    st::Dropdown oversampling, lookahead;
     FooterKey truePeak, dc, unity, external, bypass;
     st::FlatButton dither { "", "Dither for the bit depth you export to (click for bit depth and noise shaping)" };
     st::FlatButton lock { "", "" };

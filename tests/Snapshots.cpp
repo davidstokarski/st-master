@@ -160,6 +160,11 @@ struct SnapshotApp : juce::JUCEApplicationBase
         snap->jobs.push_back ({ [&p] { setParam (p, ids::delta, 1.0f); setParam (p, ids::threshold, -9.0f); }, "09_delta_on", 1.0f, {} });
         snap->jobs.push_back ({ [&p] { p.uiState.setProperty ("loudnessOpen", true, nullptr); setParam (p, ids::threshold, -14.0f); setParam (p, ids::smooth, 60.0f); },
                                 "10_busy_small", 0.75f, {} });
+        // the longest texts in the footer
+        for (const float scale : { 1.0f, 0.75f })
+            snap->jobs.push_back ({ [&p] { p.setGlobalLock (false); setParam (p, ids::oversampling, 6.0f); setParam (p, ids::lookahead, 3.0f); setParam (p, ids::dither, 5.0f);
+                                           setParam (p, ids::noiseShaping, 3.0f); setParam (p, ids::inputGain, -12.5f); setParam (p, ids::output, -10.25f); },
+                                    scale < 1.0f ? "12_footer_small" : "11_footer", scale, {} });
         snap->startTimerHz (60);
     }
 };

@@ -23,15 +23,19 @@ Plugin-specific notes:
   Balance mapping), `Output` holds the `CeilingGuard` (sample / true peak, constant latency) and `Dither`, `Loudness`
   the BS.1770 / Tech 3342 meter and the streaming services, `Engine` the whole path (input gain -> DC -> oversample ->
   HybridPlus -> downsample -> make-up / Out -> guard -> Delta -> dither -> bypass -> preview gain) plus the
-  `st::LevelHistory` the display reads. Oversampling changes re-prepare on the message thread
+  `st::LevelHistory` the display reads. Changes of oversampling and lookahead re-prepare on the message thread
   (`StMasterProcessor::applyPendingChanges`); everything else is allocation-free.
+- Lookahead (`HybridPlus::lookaheads`): the first choice is the released 1.9 ms and must stay that, to the bit. The
+  others hold the gain for twice their window: a plain longer window leaves 50 Hz at -21 dB (3 ms) and -30 dB (5 ms) of
+  distortion 6 dB over the threshold, with the hold it is -34 and -110 dB, for at most 0.3 LU more.
+- New parameters go after the two groups with a version hint above 1: StateCompat wants the released 18 first and unchanged.
 - The core's behaviour was fitted to measurements (THD per frequency and Balance,
   burst attack / release, loudness and crest on music). Keep the tests in `testBalanceShape` passing when you tune it,
   and re-measure (`--render`, below) rather than guessing.
 - UI: `Source/ui/Display.*` (waveform, threshold, Delta), `Source/ui/Meters.*` (IN / GR / OUT + loudness panel),
   `Source/ui/Panels.*` (Threshold dial, Balance and the glass panels, chain, footer, Dither and Loudness Penalty popovers), `Source/PluginEditor.*`.
-- Verify: `StMasterPluginTests` (ceiling at every balance / smooth / oversampling, true peak, latency per oversampling,
-  bypass / Delta nulls, 1:1, balance shape, links, dither, loudness against EBU cases, stress, state, Global Lock, CPU),
+- Verify: `StMasterPluginTests` (ceiling at every balance / smooth / oversampling, true peak, latency per oversampling
+  and lookahead, bypass / Delta nulls, 1:1, balance shape, links, dither, loudness against EBU cases, stress, state, Global Lock, CPU),
   `StMasterPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stms StAu`.
   `StMasterPluginTests --render in.wav out.wav threshold=-6 balance=50 ...` renders a file latency-compensated for
   measurements. Website videos: `StMasterPluginTests --usecases <dir> [scene ...]` (`tests/UseCases.cpp`, on the shell's

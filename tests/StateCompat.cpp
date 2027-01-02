@@ -168,6 +168,17 @@ struct Released
         with two different values. */
     const State& withEditor (const juce::String& s) const { const auto it = states.find (s + "+editor"); return it != states.end() ? it->second : states.at (s); }
 
+    bool has (const juce::String& id) const { return std::any_of (params.begin(), params.end(), [&id] (auto& p) { return p.id == id; }); }
+    /** What a saved state (compat::stateXml) has of the released parameters, as the file has it: later ones are left out. */
+    juce::String only (const juce::String& stateXml) const
+    {
+        const auto xml = juce::parseXML (stateXml);
+        if (xml == nullptr) return {};
+        for (int i = xml->getNumChildElements(); --i >= 0;)
+            if (auto* e = xml->getChildElement (i); ! has (e->getStringAttribute ("id"))) xml->removeChildElement (e, true);
+        return xml->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader());
+    }
+
     Released()
     {
         auto table = csvTable ("released-params.csv");
@@ -301,7 +312,8 @@ double plainTolerance (const Released::Param& r, double value, double tolerance)
     return juce::jmax (tolerance, 2.0e-6) * juce::jmax (std::abs (value), r.min <= 0.0 ? r.max - r.min : 0.0);
 }
 
-/** Every parameter has the value the released version had: what the host and the knobs see, and what the sound engine gets. */
+/** Every parameter has the value the released version had: what the host and the knobs see, and what the sound engine gets.
+    The ones it didn't have are at their default. */
 void expectValues (StMasterProcessor& p, const Released& rel, const Released::State& state, const juce::String& what,
                    double tolerance = kReloadTolerance, const juce::StringArray& except = {})
 {
@@ -316,6 +328,8 @@ void expectValues (StMasterProcessor& p, const Released& rel, const Released::St
         }
         else t.add (false, r.id + " is gone");
     }
+    for (auto* q : p.getParameters())
+        if (const auto id = ranged (q)->paramID; ! rel.has (id)) t.isNear (q->getValue(), q->getDefaultValue(), 0.0, id + " (new)");
 }
 
 /** Opens the editor the way a host does (at the session's size), draws it, lets it run, draws it again. Nothing may change:
@@ -358,7 +372,9 @@ void testParameters (const Released& rel)
     check (p.getBusCount (true) == 2 && p.getBusCount (false) == 1 && p.getBus (true, 1)->getName() == "Sidechain" && ! p.getBus (true, 1)->isEnabledByDefault(),
            "a main input and output and a side chain that is off by default");
     const auto& params = p.getParameters();
-    check (params.size() == (int) rel.params.size(), "18 parameters, now " + juce::String (params.size()));
+    check (params.size() >= (int) rel.params.size(), "the 18 released parameters, now " + juce::String (params.size()));
+    for (int i = (int) rel.params.size(); i < params.size(); ++i)   // the new ones come after them, in every host's order
+        check (! rel.has (ranged (params[i])->paramID) && params[i]->getVersionHint() > 1, ranged (params[i])->paramID + " is a later parameter");
     Tally order ("same parameters at the same index"), names ("parameter names"), ranges ("ranges"), steps ("number of steps"), defaults ("defaults"),
           text ("text at fixed points of the range"), typed ("text typed in"), choices ("choices"), hostIds ("host IDs (VST3 / AU automation)"),
           labels ("units"), groups ("parameter groups"), flags ("automatable, version hint");
@@ -427,8 +443,8 @@ void testStates (const Released& rel)
         // save -> load -> save
         const auto again = save (p);
         const Saved a (again);
-        if (sameArithmetic) check (hashOf (a.stateXml) == was.resaved, name + " saved again is what " + kVersion + " saves, to the last digit");
-        check (a.plain.size() == rel.params.size(), name + " saves every parameter");
+        if (sameArithmetic) check (hashOf (rel.only (a.stateXml)) == was.resaved, name + " saved again is what " + kVersion + " saves, to the last digit");
+        check ((int) a.plain.size() == p.getParameters().size(), name + " saves every parameter");
         check (a.presetName == old.presetName && a.presetIndex == old.presetIndex, name + " keeps its preset");
         {
             StMasterProcessor q;
@@ -451,7 +467,7 @@ void testStates (const Released& rel)
                 st::pumpMessages (0.05);
                 const auto& open = rel.withEditor (name);
                 expectValues (q, rel, open, name + " loaded with the window open", kValueTolerance);
-                if (sameArithmetic) check (hashOf (compat::stateXml (save (q))) == open.resaved, name + " loaded with the window open saves what " + kVersion + " saves");
+                if (sameArithmetic) check (hashOf (rel.only (compat::stateXml (save (q)))) == open.resaved, name + " loaded with the window open saves what " + kVersion + " saves");
                 check (q.getLatencySamples() == open.latency, name + " latency when loaded with the window open");
             }
         }
@@ -479,7 +495,7 @@ void testStates (const Released& rel)
 }
 
 /** The same work done in this build ends in the same session: presets, Global Lock, A / B, undo, the window. */
-void testSameWork()
+void testSameWork (const Released& rel)
 {
     std::cout << "  the same work\n";
     for (auto& s : compat::sessions())
@@ -490,7 +506,7 @@ void testSameWork()
         s.make (p);
         st::pumpMessages (0.01);
         const Saved old (session (s.name)), now (save (p));
-        if (sameArithmetic) check (now.stateXml == old.stateXml, s.name + " made again saves the same parameters:\n    " + now.stateXml + "\n  was\n    " + old.stateXml);
+        if (sameArithmetic) check (rel.only (now.stateXml) == rel.only (old.stateXml), s.name + " made again saves the same parameters:\n    " + now.stateXml + "\n  was\n    " + old.stateXml);
         else
         {
             Tally t (s.name + " made again");
@@ -938,8 +954,8 @@ void testOldBinary (const Released& rel)
         for (auto* q : p.getParameters()) now.push_back ({ hostIdOf (ranged (q)->paramID), q->getVersionHint() });
         std::sort (now.begin(), now.end(), [] (auto a, auto b) { return a.hint != b.hint ? a.hint < b.hint : a.id < b.id; });
         const auto was = old.list();
-        check (was.size() == now.size(), "the AU's parameter list has " + juce::String ((int) now.size()) + " entries, had " + juce::String ((int) was.size()));
-        Tally list ("the AU's parameter list is the released one");
+        check (was.size() <= now.size(), "the AU's parameter list has " + juce::String ((int) now.size()) + " entries, had " + juce::String ((int) was.size()));
+        Tally list ("the AU's parameter list begins with the released one");
         for (size_t i = 0; i < was.size(); ++i) list.add (i < now.size() && now[i].id == was[i], "position " + juce::String ((int) i));
     }
 
@@ -1022,6 +1038,7 @@ void testOldBinary (const Released& rel)
         StMasterProcessor p;
         for (auto* q : p.getParameters()) q->setValueNotifyingHost (random.nextFloat());
         p.param (ids::oversampling).setValueNotifyingHost ((float) (i % limits::numOversampling) / (float) (limits::numOversampling - 1));
+        for (auto* q : p.getParameters()) if (! rel.has (ranged (q)->paramID)) q->setValueNotifyingHost (q->getDefaultValue());   // it doesn't know them
         p.param (ids::bypass).setValueNotifyingHost (0.0f);
         p.param (ids::delta).setValueNotifyingHost (i % 4 == 3 ? 1.0f : 0.0f);
         p.param (ids::threshold).setValueNotifyingHost (0.9f * random.nextFloat());      // enough to do: Delta alone is silent otherwise
@@ -1051,7 +1068,7 @@ int runStateCompat (int& numChecks)
     const Released released;
     testParameters (released);
     testStates (released);
-    testSameWork();
+    testSameWork (released);
     testAbAndUndo (released);
     testPresets (released);
     testPresetFolder (released);

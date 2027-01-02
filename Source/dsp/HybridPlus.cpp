@@ -3,17 +3,19 @@
 namespace stmaster::dsp
 {
 
-void HybridPlus::prepare (double baseRate, int f, int numChannels)
+void HybridPlus::prepare (double baseRate, int f, int numChannels, int lookahead)
 {
     factor = juce::jmax (1, f);
     rate = baseRate * factor;
     channels = juce::jlimit (1, 2, numChannels);
-    limW = factor * juce::jmax (1, juce::roundToInt (limiterWindowMs * 0.001 * baseRate));
-    smoothMaxW = factor * juce::jmax (1, juce::roundToInt (3.0 * 0.001 * baseRate));
+    const auto& look = lookaheads[(size_t) juce::jlimit (0, (int) lookaheads.size() - 1, lookahead)];
+    limW = factor * samplesFor (look.windowMs, baseRate);
+    holdW = factor * samplesFor (look.holdMs, baseRate);
+    smoothMaxW = factor * samplesFor (smoothMaxMs, baseRate);
 
     for (auto& c : ch)
     {
-        c.limHold.prepare (limW + 1);
+        c.limHold.prepare (holdW + 1);
         c.limAvg.prepare (limW + 1, 0.0f);
         c.limAvg.setWindow (limW + 1);
         c.finalHold.prepare (smoothMaxW + 1);
@@ -108,7 +110,7 @@ void HybridPlus::processPiece (float* const* main, const float* const* key, int 
         }
         else std::fill (req, req + n, 0.0f);
 
-        s.limHold.process (req, req, n, limW + 1);
+        s.limHold.process (req, req, n, holdW + 1);
         s.limAvg.process (req, req, n);
     }
 

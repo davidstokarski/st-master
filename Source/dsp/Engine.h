@@ -29,8 +29,9 @@ struct EngineSettings
       -> make-up (-threshold unless 1:1) and Out -> ceiling guard (sample or true peak) -> Delta -> dither
       -> bypass cross-fade (latency-aligned dry) -> preview gain (Loudness Penalty)
 
-    Latency = oversampling filters + Hybrid+ (2 ms + 3 ms) + ceiling guard (1 ms + 6 samples); constant for a given
-    oversampling factor. prepare() / setOversampling() on the message thread; process() in chunks of <= maxBlock. */
+    Latency = oversampling filters + Hybrid+ (lookahead + 3 ms) + ceiling guard (1 ms + 6 samples); constant for a given
+    oversampling factor and lookahead. prepare(), setOversampling() and setLookahead() on the message thread; process() in
+    chunks of <= maxBlock. */
 class Engine
 {
 public:
@@ -40,8 +41,11 @@ public:
     /** 0 = off, 1..6 = 2x..64x. Re-prepares: message thread, processing suspended. */
     void setOversampling (int index);
     int getOversampling() const noexcept { return osIndex; }
+    /** The limiter's window, an index into HybridPlus::lookaheads. Re-prepares: message thread, processing suspended. */
+    void setLookahead (int index);
+    int getLookahead() const noexcept { return lookIndex; }
     int getLatencySamples() const noexcept { return latency; }
-    /** The latency an oversampling choice has at the prepared sample rate. */
+    /** The latency an oversampling choice has at the prepared sample rate, with the lookahead set. */
     int latencyFor (int osIndexToCheck) const noexcept;
 
     void setSettings (const EngineSettings&) noexcept;
@@ -76,13 +80,14 @@ private:
     juce::AudioBuffer<float> dry, deltaBuf, work;
     std::atomic<float> previewDb { 0.0f };
     double fs = 48000.0;
-    int maxBlock = 64, channels = 2, osIndex = 0, latency = 0;
+    int maxBlock = 64, channels = 2, osIndex = 0, lookIndex = 0, latency = 0;
     bool prepared = false;
 
     // history frame accumulation (~2.5 ms frames)
     int frameLength = 120, frameCount = 0;
     float frameIn = 0.0f, frameOut = 0.0f, frameGr = 0.0f;
 
+    void prepareHybrid();
     void applySettings() noexcept;
     float ceiling = 1.0f;              // what the guard holds the output to
     float previewSeen = 0.0f;          // the preview gain's dB value the smoother has been told

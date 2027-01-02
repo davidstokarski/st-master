@@ -295,36 +295,40 @@ static void testUnityAndGain()
     }
 }
 
+/** Distortion (dB) of a full-scale sine 6 dB over the threshold. */
+static double thd (float bal, double hz, int lookahead = 0)
+{
+    auto p = makeProcessor();
+    setParam (*p, ids::lookahead, (float) lookahead);
+    p->applyPendingChanges();
+    setParam (*p, ids::threshold, -6.0f);
+    setParam (*p, ids::unityGain, 1.0f);
+    setParam (*p, ids::balance, bal);
+    juce::AudioBuffer<float> in (2, 48000);
+    for (int i = 0; i < 48000; ++i)
+    {
+        const float v = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / 48000.0);
+        in.setSample (0, i, v);
+        in.setSample (1, i, v);
+    }
+    const auto out = run (*p, in);
+    // distortion: residual after removing the best-fit sine at hz (over the settled second half)
+    double ss = 0, sc = 0, cc = 0, ys = 0, yc = 0, yy = 0;
+    for (int i = 24000; i < 48000; ++i)
+    {
+        const double s = std::sin (juce::MathConstants<double>::twoPi * hz * i / 48000.0), c = std::cos (juce::MathConstants<double>::twoPi * hz * i / 48000.0);
+        const double y = out.getSample (0, i);
+        ss += s * s; sc += s * c; cc += c * c; ys += y * s; yc += y * c; yy += y * y;
+    }
+    const double det = ss * cc - sc * sc;
+    const double a = (ys * cc - yc * sc) / det, b = (yc * ss - ys * sc) / det;
+    const double fund = a * ys + b * yc;
+    return 10.0 * std::log10 (juce::jmax (1.0e-20, (yy - fund) / fund));
+}
+
 static void testBalanceShape()
 {
     std::cout << "Balance: limiting below 25 %, high frequencies clipped first, pure clipping at 100 %\n";
-    auto thd = [] (float bal, double hz)
-    {
-        auto p = makeProcessor();
-        setParam (*p, ids::threshold, -6.0f);
-        setParam (*p, ids::unityGain, 1.0f);
-        setParam (*p, ids::balance, bal);
-        juce::AudioBuffer<float> in (2, 48000);
-        for (int i = 0; i < 48000; ++i)
-        {
-            const float v = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / 48000.0);
-            in.setSample (0, i, v);
-            in.setSample (1, i, v);
-        }
-        const auto out = run (*p, in);
-        // distortion: residual after removing the best-fit sine at hz (over the settled second half)
-        double ss = 0, sc = 0, cc = 0, ys = 0, yc = 0, yy = 0;
-        for (int i = 24000; i < 48000; ++i)
-        {
-            const double s = std::sin (juce::MathConstants<double>::twoPi * hz * i / 48000.0), c = std::cos (juce::MathConstants<double>::twoPi * hz * i / 48000.0);
-            const double y = out.getSample (0, i);
-            ss += s * s; sc += s * c; cc += c * c; ys += y * s; yc += y * c; yy += y * y;
-        }
-        const double det = ss * cc - sc * sc;
-        const double a = (ys * cc - yc * sc) / det, b = (yc * ss - ys * sc) / det;
-        const double fund = a * ys + b * yc;
-        return 10.0 * std::log10 (juce::jmax (1.0e-20, (yy - fund) / fund));
-    };
     for (double hz : { 100.0, 1000.0, 3000.0 })
     {
         const double t0 = thd (0.0f, hz), t25 = thd (25.0f, hz), t50 = thd (50.0f, hz), t100 = thd (100.0f, hz);
@@ -336,6 +340,104 @@ static void testBalanceShape()
     check (thd (100.0f, 1000.0) > -20.0, "100 % clips");
     check (thd (0.0f, 1000.0) < -60.0, "0 % limits cleanly at 1 kHz");
     check (thd (50.0f, 300.0) < -45.0 && thd (50.0f, 3000.0) > -40.0, "50 %: clean low end, clipped highs");
+}
+
+static void testLookahead()
+{
+    std::cout << "Lookahead: latency, bypass and Delta aligned, the ceiling, and cleaner bass\n";
+    check (getLookaheadNames().size() == limits::numLookahead && dsp::HybridPlus::lookaheads.size() == limits::numLookahead, "a window for every choice");
+    for (int look = 0; look < limits::numLookahead; ++look)
+    {
+        check (juce::exactlyEqual (getLookaheadNames()[look].getFloatValue(), dsp::HybridPlus::lookaheads[(size_t) look].windowMs), "choice " + juce::String (look) + " is the window it says");
+        for (const double sr : { 44100.0, 48000.0 })
+            for (const int os : { 0, 2, 6 })
+            {
+                const auto what = getLookaheadNames()[look] + ", " + getOversamplingNames()[os] + " at " + juce::String (sr);
+                auto p = makeProcessor (sr);
+                const int shortest = p->getLatencySamples();
+                setParam (*p, ids::oversampling, (float) os);
+                setParam (*p, ids::lookahead, (float) look);
+                p->applyPendingChanges();
+                const int lat = p->getLatencySamples();
+                juce::AudioBuffer<float> in (2, 8192);
+                in.clear();
+                for (int c = 0; c < 2; ++c) in.setSample (c, 1000, 0.25f);
+                const auto out = run (*p, in, 333);
+                int at = 0;
+                for (int i = 0; i < out.getNumSamples(); ++i) if (std::abs (out.getSample (0, i)) > std::abs (out.getSample (0, at))) at = i;
+                check (at - 1000 == lat, what + ": an impulse after " + juce::String (at - 1000) + " samples, latency " + juce::String (lat));
+                if (os == 0) check (lat - shortest == juce::roundToInt (dsp::HybridPlus::lookaheads[(size_t) look].windowMs * 0.001 * sr) - juce::roundToInt (0.0019 * sr),
+                                    what + ": only the window adds latency");
+                // another instance prepared with the choice already set (a session that is loaded before playback)
+                StMasterProcessor q;
+                setParam (q, ids::oversampling, (float) os);
+                setParam (q, ids::lookahead, (float) look);
+                q.setPlayConfigDetails (2, 2, sr, 512);
+                q.prepareToPlay (sr, 512);
+                check (q.getLatencySamples() == lat, what + ": the same latency when it is set before playback");
+            }
+    }
+
+    const auto in = music (48000.0, 3.0, 1.6f);
+    for (int look = 1; look < limits::numLookahead; ++look)
+    {
+        const auto name = getLookaheadNames()[look];
+        auto make = [&] (float balance, int os = 0)
+        {
+            auto p = makeProcessor();
+            setParam (*p, ids::lookahead, (float) look);
+            setParam (*p, ids::oversampling, (float) os);
+            p->applyPendingChanges();
+            setParam (*p, ids::threshold, -9.0f);
+            setParam (*p, ids::balance, balance);
+            return p;
+        };
+        auto nulls = [&] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>* b, int lat)
+        {
+            float err = 0.0f;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 24000; i < in.getNumSamples(); ++i)
+                    err = juce::jmax (err, std::abs (a.getSample (c, i) + (b != nullptr ? b->getSample (c, i) : 0.0f) - in.getSample (c, i - lat)));
+            return err;
+        };
+        auto p = make (40.0f);
+        setParam (*p, ids::bypass, 1.0f);
+        check (nulls (run (*p, in), nullptr, p->getLatencySamples()) < 1.0e-5f, name + ": bypass nulls with the delayed input");
+        auto wet = make (40.0f), del = make (40.0f);
+        for (auto* q : { wet.get(), del.get() }) setParam (*q, ids::unityGain, 1.0f);
+        setParam (*del, ids::delta, 1.0f);
+        const auto a = run (*wet, in), b = run (*del, in);
+        check (nulls (a, &b, wet->getLatencySamples()) < 2.0e-3f, name + ": wet + delta = dry");
+        for (const float balance : { 0.0f, 50.0f, 75.0f })
+            for (const int os : { 0, 1 })
+            {
+                auto q = make (balance, os);
+                setParam (*q, ids::output, -1.0f);
+                const float pk = peakDb (run (*q, in), 48000);
+                check (pk <= -1.0f + 0.001f && pk > -1.6f, name + ", balance " + juce::String (balance) + ", os " + juce::String (os) + ": peak " + juce::String (pk, 3) + " at the -1 dB ceiling");
+            }
+    }
+
+    for (const float balance : { 0.0f, 50.0f })
+        for (const double hz : { 41.0, 50.0, 100.0 })
+        {
+            double d[limits::numLookahead];
+            juce::StringArray text;
+            for (int look = 0; look < limits::numLookahead; ++look) { d[look] = thd (balance, hz, look); text.add (juce::String (d[look], 1)); }
+            const auto what = juce::String (hz) + " Hz, balance " + juce::String (balance) + ": " + text.joinIntoString (", ") + " dB";
+            std::cout << "  " << what << "\n";
+            check (d[1] < d[0] - 9.0 && d[2] < juce::jmax (d[1] - 15.0, -90.0) && d[3] < -90.0, "longer is cleaner at " + what);
+        }
+    check (std::abs (thd (100.0f, 50.0, 3) - thd (100.0f, 50.0)) < 0.01, "pure clipping has no lookahead to lengthen");
+
+    // presets: Global Lock keeps it, without the lock a preset that says nothing of it has the shortest
+    auto p = makeProcessor();
+    setParam (*p, ids::lookahead, 2.0f);
+    p->presets.loadPreset (3);
+    check (juce::approximatelyEqual (p->apvts.getRawParameterValue (ids::lookahead)->load(), 2.0f), "Global Lock keeps the lookahead");
+    p->setGlobalLock (false);
+    p->presets.loadPreset (4);
+    check (juce::approximatelyEqual (p->apvts.getRawParameterValue (ids::lookahead)->load(), 0.0f), "without it a preset loads its own");
 }
 
 static void testLinks()
@@ -629,6 +731,70 @@ static void testGestures()
     const int tried = st::testing::checkGestures (*ed, [] (bool ok, const juce::String& what) { if (! ok) check (false, what); });
     check (tried > 5, "gestures on every knob and value");
     std::cout << "  gestures: " << tried << " knobs and values type on double-click and reset on Cmd-click\n";
+}
+
+/** The threshold line in the display: it follows the pointer, Shift is fine at any moment, one turn of the wheel is one step
+    back; and the Delta button beside it. */
+static void testDisplay()
+{
+    std::cout << "The threshold and Delta in the display\n";
+    auto p = makeProcessor();
+    setParam (*p, ids::threshold, -10.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    auto& d = dynamic_cast<StMasterEditor&> (*ed).getDisplay();
+    const float pxPerDb = d.getPlot().getHeight() / WaveDisplay::dbRange;
+    auto event = [&d] (juce::Point<float> at, juce::Point<float> from, int mods = 0)
+    {
+        return st::testing::mouseEvent (d, from, 1, mods).withNewPosition (at);
+    };
+    auto isAt = [&] (float db, const juce::String& what) { check (std::abs (p->getThresholdDb() - db) < 0.011f, what + ": " + juce::String (p->getThresholdDb(), 2) + " dB, not " + juce::String (db, 2)); };
+    const juce::Point<float> line (500.0f, d.dbToY (-10.0f));
+
+    d.mouseDown (event (line, line));
+    d.mouseDrag (event (line.translated (0.0f, 4.0f * pxPerDb), line));
+    isAt (-14.0f, "the line follows the pointer");
+    d.mouseDrag (event (line.translated (0.0f, 9.0f * pxPerDb), line, juce::ModifierKeys::shiftModifier));
+    isAt (-15.0f, "Shift is fine, without a jump");
+    d.mouseDrag (event (line.translated (0.0f, 8.0f * pxPerDb), line));
+    isAt (-14.0f, "and let go in the middle of the drag");
+    d.mouseUp (event (line.translated (0.0f, 8.0f * pxPerDb), line));
+
+    const juce::Point<float> now (500.0f, d.dbToY (-14.0f));
+    auto wheel = [&] (float x, float y, int mods = 0, bool inertial = false)
+    {
+        juce::MouseWheelDetails w {};
+        w.deltaX = x; w.deltaY = y; w.isInertial = inertial;
+        d.mouseWheelMove (event (now, now, mods), w);
+    };
+    p->undoManager.clearUndoHistory();
+    d.mouseMove (event (now, now));
+    for (int i = 0; i < 5; ++i) wheel (0.0f, 0.2f);
+    isAt (-13.0f, "five notches up, also once the line has left the pointer");
+    wheel (0.0f, -0.2f);
+    isAt (-13.2f, "one down");
+    wheel (0.2f, 0.0f, juce::ModifierKeys::shiftModifier);
+    isAt (-13.15f, "with Shift, which a Mac turns sideways");
+    wheel (0.0f, 0.2f, 0, true);
+    isAt (-13.15f, "nothing after the fingers left the trackpad");
+    p->undoManager.undo();
+    isAt (-14.0f, "the whole turn is one step back");
+
+    auto delta = [&] { return p->apvts.getRawParameterValue (ids::delta)->load() > 0.5f; };
+    for (const float x : { 100.0f, 135.0f })     // the headphones, the word
+    {
+        const juce::Point<float> at (x, d.dbToY (p->getThresholdDb()));
+        d.mouseDown (event (at, at)); d.mouseUp (event (at, at));
+        check (delta(), "a click on Delta switches it on");
+        d.mouseDown (event (at, at)); d.mouseUp (event (at, at));
+        check (! delta(), "and off again");
+        const float before = p->getThresholdDb();
+        d.mouseDown (event (at, at));
+        d.mouseDrag (event (at.translated (0.0f, pxPerDb), at));
+        check (delta(), "it can be heard while it is held");
+        isAt (before - 1.0f, "dragging while holding Delta moves the threshold");
+        d.mouseUp (event (at.translated (0.0f, pxPerDb), at));
+        check (! delta(), "letting go ends it");
+    }
 }
 
 /** The levels' picture only computes what it has to: it must look like the plain version, which computes every pixel. */
@@ -970,11 +1136,13 @@ static int runTests()
     testSampleRates();
     testUnityAndGain();
     testBalanceShape();
+    testLookahead();
     testLinks();
     testDither();
     testLoudness();
     testStress();
     testGestures();
+    testDisplay();
     {
         int checks = 0;
         failures += runStateCompat (checks);

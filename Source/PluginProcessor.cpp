@@ -20,7 +20,7 @@ void StMasterProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
     oversampling.bind (s, ids::oversampling);   truePeak.bind (s, ids::truePeak);
     dc.bind (s, ids::dcFilter);                 dither.bind (s, ids::dither);
     shaping.bind (s, ids::noiseShaping);        external.bind (s, ids::external);
-    bypass.bind (s, ids::bypass);
+    bypass.bind (s, ids::bypass);               lookahead.bind (s, ids::lookahead);
 }
 
 StMasterProcessor::StMasterProcessor()
@@ -35,7 +35,7 @@ StMasterProcessor::StMasterProcessor()
     st::Knob::setDoubleClickEntersValue (true);  // double-click types a value, Cmd-click resets
     ab.keepParameters = getSessionParameters();
     updateKeepParameters();
-    apvts.addParameterListener (ids::oversampling, this);
+    for (auto& id : { ids::oversampling, ids::lookahead }) apvts.addParameterListener (id, this);
     engine.inputMeter = &inputMeter;
     startTimerHz (10);
 }
@@ -44,7 +44,7 @@ StMasterProcessor::~StMasterProcessor()
 {
     unregisterInstance();
     stopTimer();
-    apvts.removeParameterListener (ids::oversampling, this);
+    for (auto& id : { ids::oversampling, ids::lookahead }) apvts.removeParameterListener (id, this);
     cancelPendingUpdate();
 }
 
@@ -86,11 +86,13 @@ void StMasterProcessor::applyPendingChanges()
 {
     if (! prepared.load (std::memory_order_acquire)) return;
     const int os = juce::jlimit (0, limits::numOversampling - 1, refs.oversampling.getInt());
-    if (os != engine.getOversampling())
+    const int look = juce::jlimit (0, limits::numLookahead - 1, refs.lookahead.getInt());
+    if (os != engine.getOversampling() || look != engine.getLookahead())
     {
-        // the oversampled stages allocate: never on the audio thread
+        // the oversampled stages and the limiter's window allocate: never on the audio thread
         suspendProcessing (true);
-        engine.setOversampling (os);
+        if (os != engine.getOversampling()) engine.setOversampling (os);
+        if (look != engine.getLookahead()) engine.setLookahead (look);
         suspendProcessing (false);
     }
     setLatencySamples (engine.getLatencySamples());
@@ -124,6 +126,7 @@ void StMasterProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     updateEngineSettings();
     watcher.mark();
     engine.setOversampling (juce::jlimit (0, limits::numOversampling - 1, refs.oversampling.getInt()));
+    engine.setLookahead (juce::jlimit (0, limits::numLookahead - 1, refs.lookahead.getInt()));
     engine.prepare (sampleRate, kChunk, juce::jlimit (1, 2, getMainBusNumOutputChannels()));
     prepared.store (true, std::memory_order_release);
     setLatencySamples (engine.getLatencySamples());

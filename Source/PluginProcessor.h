@@ -25,12 +25,12 @@ public:
     float getThresholdDb() const noexcept { return refs.threshold.get(); }
     bool isSidechainConnected() const noexcept { return sidechainConnected.load(); }
 
-    /** Applies a pending oversampling change now (normally done asynchronously on the message thread). */
+    /** Applies a pending change of oversampling or lookahead now (normally done asynchronously on the message thread). */
     void applyPendingChanges();
 
     //==============================================================================
     /** Global Lock (saved with the session, on by default): loading a preset changes only the sound controls and keeps
-        the levels and the output stage (threshold, input, out, 1:1, delta, bypass, oversampling, true peak, DC, dither). */
+        the levels and the output stage (threshold, input, out, 1:1, delta, bypass, oversampling, lookahead, true peak, DC, dither). */
     bool isGlobalLock() const { return (bool) uiState.getProperty ("globalLock", true); }
     void setGlobalLock (bool);
 
@@ -51,7 +51,7 @@ private:
     struct Refs
     {
         st::params::Ref threshold, inGain, output, balance, smooth, release, transientLink, sustainLink, unity, delta,
-                        oversampling, truePeak, dc, dither, shaping, external, bypass;
+                        oversampling, truePeak, dc, dither, shaping, external, bypass, lookahead;
         void bind (juce::AudioProcessorValueTreeState&);
     } refs;
     st::params::ChangeWatcher watcher { apvts };

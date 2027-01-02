@@ -6,6 +6,7 @@ namespace stmaster
 using namespace st::params;
 
 juce::StringArray getOversamplingNames() { return { "Off", "2x", "4x", "8x", "16x", "32x", "64x" }; }
+juce::StringArray getLookaheadNames()    { return { "1.9 ms", "3 ms", "5 ms", "10 ms" }; }
 juce::StringArray getDitherNames()       { return { "Off", "16", "18", "20", "22", "24" }; }
 juce::StringArray getNoiseShapingNames() { return { "None", "Basic", "Optimized", "Weighted" }; }
 
@@ -18,7 +19,7 @@ int ditherBits (int choice) noexcept
 juce::StringArray getGlobalLockParameters()
 {
     return { ids::threshold, ids::inputGain, ids::output, ids::unityGain, ids::delta, ids::bypass, ids::oversampling,
-             ids::truePeak, ids::dcFilter, ids::dither, ids::noiseShaping };
+             ids::lookahead, ids::truePeak, ids::dcFilter, ids::dither, ids::noiseShaping };
 }
 
 juce::StringArray getSessionParameters() { return { ids::external }; }
@@ -86,6 +87,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeBool (ids::bypass, "Bypass", false));
         layout.add (std::move (g));
     }
+    // what came after the first release: at the end and with a higher version hint, so the others keep their places in every host
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ids::lookahead, 2 }, "Lookahead", getLookaheadNames(), 0));
     return layout;
 }
 

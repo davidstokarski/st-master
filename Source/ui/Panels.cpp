@@ -294,7 +294,8 @@ ControlTray::ControlTray (StMasterProcessor& p) : proc (p), chain (p)
          "Balance: the mix of limiting and clipping. 0% = pure limiting (smooth, gentle on the top end), 50% = punch with clean exposed "
          "passages, 100% = pure clipping (most punch and loudness).");
     add (left, make (ids::smooth, "Smooth", 20.8f),
-         "Softens the clipping: raise it to take distortion and treble bite out, at the cost of a little loudness");
+         "Softens the clipping: a short look ahead turns each clipped peak into a quick dip. Raise it to take distortion and treble bite out, "
+         "at the cost of a little loudness. The latency stays the same.");
     add (left, make (ids::release, "Release", 20.8f),
          "How quickly the limiting recovers: faster = tighter, louder, more forward; slower = smoother on dense low end. "
          "No effect at Balance 100%.");
@@ -388,6 +389,7 @@ void ControlTray::resized()
 FooterBar::FooterBar (StMasterProcessor& p)
     : proc (p),
       oversampling (p.param (ids::oversampling), &p.undoManager),
+      lookahead (p.param (ids::lookahead), &p.undoManager),
       truePeak (p.param (ids::truePeak), &p.undoManager, "True Peak"),
       dc (p.param (ids::dcFilter), &p.undoManager, "DC"),
       unity (p.param (ids::unityGain), &p.undoManager, "1:1"),
@@ -399,6 +401,11 @@ FooterBar::FooterBar (StMasterProcessor& p)
     oversampling.setFlatStyle (true);
     oversampling.setCaption ("Oversampling");
     oversampling.setTooltip ("Oversampling: less harsh, grainy edge from heavy clipping, at the cost of CPU and latency. Choose by ear.");
+    lookahead.setFlatStyle (true);
+    lookahead.setCaption ("Lookahead");
+    lookahead.setTooltip ("Lookahead of the limiter: longer = cleaner bass under heavy limiting, with a little less loudness and more latency. "
+                          "3 ms keeps notes clean down to about 80 Hz, 5 ms to 50 Hz, 10 ms to 25 Hz. It works best at Balance 50% and below; "
+                          "at 100% there is only clipping and it does nothing.");
     truePeak.setTooltip ("True Peak: also hold inter-sample peaks (dBTP) at the ceiling, for streaming and lossy formats");
     dc.setTooltip ("DC: remove DC offset so both halves of the waveform reach the threshold evenly");
     unity.setTooltip ("1:1: no make-up gain. Lowering the threshold only trims the peaks (they land at threshold + Out), "
@@ -417,7 +424,7 @@ FooterBar::FooterBar (StMasterProcessor& p)
         refresh();
     };
 
-    for (juce::Component* c : { (juce::Component*) &oversampling, (juce::Component*) &truePeak, (juce::Component*) &dither,
+    for (juce::Component* c : { (juce::Component*) &oversampling, (juce::Component*) &lookahead, (juce::Component*) &truePeak, (juce::Component*) &dither,
                                 (juce::Component*) &dc, (juce::Component*) &unity, (juce::Component*) &external, (juce::Component*) &lock,
                                 (juce::Component*) &input, (juce::Component*) &output, (juce::Component*) &bypass })
         addAndMakeVisible (c);
@@ -427,6 +434,7 @@ FooterBar::FooterBar (StMasterProcessor& p)
 
 void FooterBar::refresh()
 {
+    lookahead.setAlpha (raw (proc, ids::balance) >= 99.95f ? 0.45f : 1.0f);   // does nothing then, like Release
     const int bits = ditherBits (juce::roundToInt (raw (proc, ids::dither)));
     const int shape = juce::roundToInt (raw (proc, ids::noiseShaping));
     static const char* letters[] = { "", "B", "O", "W" };
@@ -444,7 +452,7 @@ void FooterBar::refresh()
         lock.setButtonText (lk ? "On" : "Off");
         lock.setDimmedText ("Global Lock  ");
         lock.setTooltip (lk ? "Global Lock is on: loading a preset changes only the sound controls (Balance, Smooth, Release, links) and keeps "
-                              "the threshold, In, Out, 1:1, oversampling, True Peak, DC and dither. Click to switch it off."
+                              "the threshold, In, Out, 1:1, oversampling, lookahead, True Peak, DC and dither. Click to switch it off."
                             : "Global Lock is off: presets load everything. Click to keep your levels and output settings when loading presets.");
     }
     const bool sc = proc.isSidechainConnected();
@@ -476,7 +484,7 @@ void FooterKey::paint (juce::Graphics& g)
 
 void FooterBar::paint (juce::Graphics& g)
 {
-    for (float x : { 177.6f, 281.6f, 396.8f, 564.8f, 713.6f, 918.4f })
+    for (float x : { 150.4f, 296.8f, 379.2f, 493.6f, 628.0f, 741.6f, 906.4f })
         st::paint::fadedLine (g, { x, 10.8f }, { x, 30.0f }, juce::Colours::white.withAlpha (0.09f), 0.8f, 0.2f);
 }
 
@@ -484,16 +492,17 @@ void FooterBar::resized()
 {
     const int h = getHeight();
     auto at = [h] (juce::Component& c, int centreX, int w) { c.setBounds (centreX - w / 2, 0, w, h); };
-    at (oversampling, 95, 158);
-    at (truePeak, 234, 96);
-    at (dither, 341, 108);
-    at (dc, 424, 48);
-    at (unity, 475, 50);
-    at (external, 530, 56);
-    at (lock, 636, 130);
-    at (input, 770, 94);
-    at (output, 862, 90);
-    at (bypass, 976, 96);
+    at (oversampling, 80, 140);
+    at (lookahead, 224, 142);
+    at (truePeak, 338, 78);
+    at (dither, 437, 108);
+    at (dc, 518, 36);
+    at (unity, 557, 38);
+    at (external, 601, 46);
+    at (lock, 685, 108);
+    at (input, 786, 82);
+    at (output, 865, 76);
+    at (bypass, 962, 92);
 }
 
 //==============================================================================

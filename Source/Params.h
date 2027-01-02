@@ -25,6 +25,7 @@ namespace ids
     inline const juce::String noiseShaping   = "noise_shaping";
     inline const juce::String external       = "external";        // EXT side chain
     inline const juce::String bypass         = "bypass";
+    inline const juce::String lookahead      = "lookahead";       // of the limiter: 1.9, 3, 5, 10 ms
 }
 
 /** Limits shared by the DSP, the UI and the tests. */
@@ -35,9 +36,11 @@ namespace limits
     constexpr float smoothMin = 0.083f, smoothMax = 3.0f;      // ms
     constexpr float releaseMin = 0.10f, releaseMax = 0.40f;    // ms
     constexpr int numOversampling = 7;                          // Off, 2x .. 64x
+    constexpr int numLookahead = 4;                             // 1.9, 3, 5, 10 ms
 }
 
 juce::StringArray getOversamplingNames();
+juce::StringArray getLookaheadNames();
 juce::StringArray getDitherNames();
 juce::StringArray getNoiseShapingNames();
 /** Bits for a dither choice index (0 = off). */

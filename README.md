@@ -35,7 +35,7 @@ or copy `ST Master.vst3` to `~/.vst3/`.
 1. Put ST Master last on your master bus.
 2. Set **Out** (bottom right) to your ceiling: -1.00 for streaming, -0.10 to -0.30 for CD or club. Turn on
    **True Peak** when inter-sample peaks must stay under it too.
-3. Play the loudest part and drag the **threshold** line down until red appears at the top of the waveform.
+3. Play the loudest part and drag the **threshold** line down until purple appears at the top of the waveform.
    With **1:1** off the track gets louder as you go; turn 1:1 on to judge the sound at the same level.
 4. Move **Balance**: down for cleaner limiting, up for more punch and loudness. Click **Delta** beside the threshold
    readout to hear only what is being removed.

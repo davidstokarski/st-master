@@ -1,6 +1,6 @@
 # Whole-plugin tests: ceiling, true peak, latency, delta / bypass nulls, 1:1, linking, oversampling, dither, loudness
 # (BS.1770 / EBU Tech 3342), processor stress, state, presets, sessions of released versions and editor snapshots.
-#   StMasterPluginTests [--state-compat] [--snapshot <dir>] [--usecases <dir> [scene ...]] [--render <in.wav> <out.wav> [param=value ...]]
+#   StMasterPluginTests [--state-compat] [--only <test> ...] [--snapshot <dir>] [--usecases <dir> [scene ...]] [--render <in.wav> <out.wav> [param=value ...]]
 juce_add_console_app(StMasterPluginTests PRODUCT_NAME "StMasterPluginTests")
 target_sources(StMasterPluginTests PRIVATE PluginTests.cpp StateCompat.cpp Snapshots.cpp UseCases.cpp)
 target_compile_features(StMasterPluginTests PRIVATE cxx_std_20)

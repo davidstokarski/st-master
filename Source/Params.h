@@ -25,7 +25,8 @@ namespace ids
     inline const juce::String noiseShaping   = "noise_shaping";
     inline const juce::String external       = "external";        // EXT side chain
     inline const juce::String bypass         = "bypass";
-    inline const juce::String lookahead      = "lookahead";       // of the limiter: 1.9, 3, 5, 10 ms
+    inline const juce::String lookaheadStep  = "lookahead";       // 0.2.8 only: 1.9, 3, 5, 10 ms (see lookaheadOf)
+    inline const juce::String lookahead      = "lookahead_ms";    // of the limiter
 }
 
 /** Limits shared by the DSP, the UI and the tests. */
@@ -36,15 +37,19 @@ namespace limits
     constexpr float smoothMin = 0.083f, smoothMax = 3.0f;      // ms
     constexpr float releaseMin = 0.10f, releaseMax = 0.40f;    // ms
     constexpr int numOversampling = 7;                          // Off, 2x .. 64x
-    constexpr int numLookahead = 4;                             // 1.9, 3, 5, 10 ms
+    constexpr float lookaheadMin = 0.1f, lookaheadMax = 10.0f, lookaheadDefault = 1.9f;    // ms, in tenths
+    constexpr std::array<float, 4> lookaheadSteps { 1.9f, 3.0f, 5.0f, 10.0f };             // the choices of 0.2.8
 }
 
 juce::StringArray getOversamplingNames();
-juce::StringArray getLookaheadNames();
 juce::StringArray getDitherNames();
 juce::StringArray getNoiseShapingNames();
 /** Bits for a dither choice index (0 = off). */
 int ditherBits (int choice) noexcept;
+/** The limiter's lookahead (ms) for both parameters. 0.2.8 had a list of four; its parameter is still there for a host that automates it,
+    and wins unless it is at its first entry. Sessions and presets of 0.2.8 come in with their time in the new one (prepareState).
+    In clean tenths: 5 ms are 220.5 samples at 44.1 kHz, where the last digit of a parameter's value would decide. */
+float lookaheadOf (float ms, int step) noexcept;
 
 /** Parameters Global Lock keeps when a preset loads (levels and the output stage; the sound controls change). */
 juce::StringArray getGlobalLockParameters();

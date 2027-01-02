@@ -38,21 +38,25 @@ struct HybridSettings
       clipping.
 
     The limiter's gain recovers within a half-wave of the bass, which is distortion, unless the hold reaches from one
-    crest to the next: with the shortest lookahead it does so from 263 Hz up. The longer ones hold twice their window
-    (the hold costs no latency): steady down to 83, 50 and 25 Hz.
+    crest to the next: with 1.9 ms it does so from 263 Hz up. From 3 ms on the hold is twice the window (it costs no
+    latency): steady down to 83 Hz with 3 ms, 50 Hz with 5 ms and 25 Hz with 10 ms.
 
     Latency = lookahead + the largest smooth window (both fixed, in samples at the processing rate). */
 class HybridPlus
 {
 public:
-    struct Lookahead { float windowMs, holdMs; };
-    static constexpr std::array<Lookahead, 4> lookaheads { { { 1.9f, 1.9f }, { 3.0f, 6.0f }, { 5.0f, 10.0f }, { 10.0f, 20.0f } } };
-    /** The latency with one of `lookaheads`, in base-rate samples. */
-    static int latencyFor (double baseRate, int lookahead) noexcept { return samplesFor (lookaheads[(size_t) lookahead].windowMs, baseRate) + samplesFor (smoothMaxMs, baseRate); }
+    /** How long the limiter holds its gain with a lookahead: as long as the window up to 1.9 ms, twice as long from 3 ms on, and evenly
+        from one to the other in between. Never shorter than the window, or a peak wouldn't be reached. */
+    static constexpr float holdFor (float windowMs) noexcept
+    {
+        return windowMs <= 1.9f ? windowMs : windowMs >= 3.0f ? 2.0f * windowMs : 1.9f + (windowMs - 1.9f) * (6.0f - 1.9f) / (3.0f - 1.9f);
+    }
+    /** The latency with a lookahead, in base-rate samples. */
+    static int latencyFor (double baseRate, float lookaheadMs) noexcept { return samplesFor (lookaheadMs, baseRate) + samplesFor (smoothMaxMs, baseRate); }
 
     /** `factor`: integer oversampling factor; windows are factor * (base-rate samples), so the latency in base samples is
-        an integer at every factor. `lookahead`: index into `lookaheads`. Takes the settings back to their defaults. */
-    void prepare (double baseRate, int factor, int numChannels, int lookahead = 0);
+        an integer at every factor. Takes the settings back to their defaults. */
+    void prepare (double baseRate, int factor, int numChannels, float lookaheadMs = 1.9f);
     void reset() noexcept;
     void setSettings (const HybridSettings&) noexcept;
 

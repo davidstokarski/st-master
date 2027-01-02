@@ -386,6 +386,24 @@ void ControlTray::resized()
 }
 
 //==============================================================================
+LookaheadBox::LookaheadBox (juce::RangedAudioParameter& p, juce::UndoManager* um) : st::NumberBox (p, um, "Lookahead")
+{
+    setFlatStyle (true);
+    extendContextMenu = [this] (juce::PopupMenu& menu)
+    {
+        menu.addSeparator();
+        for (const float ms : limits::lookaheadSteps)
+        {
+            const float n = param.convertTo0to1 (ms);
+            menu.addItem (param.getText (n, 32), true, std::abs (n - param.getValue()) < 1.0e-4f, [safe = juce::Component::SafePointer<LookaheadBox> (this), n]
+            {
+                if (safe != nullptr) safe->setNormalisedAsGesture (n);
+            });
+        }
+        menu.addSeparator();
+    };
+}
+
 FooterBar::FooterBar (StMasterProcessor& p)
     : proc (p),
       oversampling (p.param (ids::oversampling), &p.undoManager),
@@ -402,12 +420,9 @@ FooterBar::FooterBar (StMasterProcessor& p)
     oversampling.setCaption ("Oversampling");
     oversampling.setTakesWheel (false);         // both change the latency
     oversampling.setTooltip ("Oversampling: less harsh, grainy edge from heavy clipping, at the cost of CPU and latency. Choose by ear.");
-    lookahead.setFlatStyle (true);
-    lookahead.setCaption ("Lookahead");
-    lookahead.setTakesWheel (false);
     lookahead.setTooltip ("Lookahead of the limiter: longer = cleaner bass under heavy limiting, with a little less loudness and more latency. "
                           "3 ms keeps notes clean down to about 80 Hz, 5 ms to 50 Hz, 10 ms to 25 Hz. It works best at Balance 50% and below; "
-                          "at 100% there is only clipping and it does nothing.");
+                          "at 100% there is only clipping and it does nothing. Drag, or double-click to type.");
     truePeak.setTooltip ("True Peak: also hold inter-sample peaks (dBTP) at the ceiling, for streaming and lossy formats");
     dc.setTooltip ("DC: remove DC offset so both halves of the waveform reach the threshold evenly");
     unity.setTooltip ("1:1: no make-up gain. Lowering the threshold only trims the peaks (they land at threshold + Out), "

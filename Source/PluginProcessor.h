@@ -25,8 +25,11 @@ public:
     float getThresholdDb() const noexcept { return refs.threshold.get(); }
     bool isSidechainConnected() const noexcept { return sidechainConnected.load(); }
 
-    /** Applies a pending change of oversampling or lookahead now (normally done asynchronously on the message thread). */
+    /** Applies a pending change of oversampling or lookahead now (normally done on the message thread: oversampling at once, the
+        lookahead when its value has rested for a quarter of a second). */
     void applyPendingChanges();
+    /** The limiter's lookahead as it is set (see lookaheadOf). */
+    float getLookaheadMs() const noexcept { return stmaster::lookaheadOf (refs.lookahead.get(), refs.lookaheadStep.getInt()); }
 
     //==============================================================================
     /** Global Lock (saved with the session, on by default): loading a preset changes only the sound controls and keeps
@@ -44,6 +47,7 @@ public:
     std::function<void()> onLoudnessChanged;
     void resetLoudness();
 
+    void prepareState (juce::ValueTree& state, const juce::ValueTree& saved, Origin) const override;
     void stateRestored() override;
 
 private:
@@ -51,18 +55,21 @@ private:
     struct Refs
     {
         st::params::Ref threshold, inGain, output, balance, smooth, release, transientLink, sustainLink, unity, delta,
-                        oversampling, truePeak, dc, dither, shaping, external, bypass, lookahead;
+                        oversampling, truePeak, dc, dither, shaping, external, bypass, lookahead, lookaheadStep;
         void bind (juce::AudioProcessorValueTreeState&);
     } refs;
     st::params::ChangeWatcher watcher { apvts };
     std::atomic<bool> prepared { false };
+    static constexpr juce::int32 lookaheadRest = 250;            // ms
+    std::atomic<juce::uint32> lookaheadMoved { 0 };              // when its value last changed
+    std::atomic<bool> lookaheadPending { false };
     std::atomic<bool> sidechainConnected { false };
     int previewService = -1;
     float previewGain = 0.0f;
 
     void updateEngineSettings() noexcept;
     void updateKeepParameters();
-    void parameterChanged (const juce::String&, float) override { triggerAsyncUpdate(); }
+    void parameterChanged (const juce::String&, float) override;
     void handleAsyncUpdate() override { applyPendingChanges(); }
     void timerCallback() override;
 

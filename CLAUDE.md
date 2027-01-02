@@ -25,8 +25,10 @@ Plugin-specific notes:
   HybridPlus -> downsample -> Delta taken -> make-up / Out -> guard -> Delta or not -> dither -> bypass -> preview gain) plus the
   `st::LevelHistory` the display reads. Changes of oversampling and lookahead re-prepare on the message thread
   (`StMasterProcessor::applyPendingChanges`); everything else is allocation-free.
-- Lookahead (`HybridPlus::lookaheads`): the first choice is the released 1.9 ms and must stay that, to the bit. The
-  others hold the gain for twice their window: a plain longer window leaves 50 Hz at -21 dB (3 ms) and -30 dB (5 ms) of
+- Lookahead (`lookahead_ms`, 0.1 to 10 ms): at 1.9 ms (the default), 3, 5 and 10 ms the sound must stay that of 0.2.8, to the bit. Those
+  were the entries of its parameter `lookahead`, which stays for hosts that automate it and wins when it isn't at its first entry
+  (`lookaheadOf`, `prepareState`). A value on the move waits until it rests: each time is another latency and a short gap.
+  From 3 ms on the gain is held for twice the window (`HybridPlus::holdFor`): a plain longer window leaves 50 Hz at -21 dB (3 ms) and -30 dB (5 ms) of
   distortion 6 dB over the threshold, with the hold it is -34 and -110 dB, for at most 0.3 LU more.
 - Delta is the input (after In and DC) minus the core's output, before the make-up: never louder than what came in. The guard's
   share is not in it. Released versions played it with the make-up; StateCompat's `withOldMakeUp` puts that back for the references.

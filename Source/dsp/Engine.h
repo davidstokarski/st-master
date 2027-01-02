@@ -41,9 +41,10 @@ public:
     /** 0 = off, 1..6 = 2x..64x. Re-prepares: message thread, processing suspended. */
     void setOversampling (int index);
     int getOversampling() const noexcept { return osIndex; }
-    /** The limiter's window, an index into HybridPlus::lookaheads. Re-prepares: message thread, processing suspended. */
-    void setLookahead (int index);
-    int getLookahead() const noexcept { return lookIndex; }
+    /** The limiter's window, up to maxLookaheadMs. Re-prepares: message thread, processing suspended. */
+    void setLookahead (float ms);
+    float getLookahead() const noexcept { return lookMs; }
+    static constexpr float maxLookaheadMs = 10.0f;
     int getLatencySamples() const noexcept { return latency; }
     /** The latency an oversampling choice has at the prepared sample rate, with the lookahead set. */
     int latencyFor (int osIndexToCheck) const noexcept;
@@ -80,7 +81,8 @@ private:
     juce::AudioBuffer<float> dry, deltaBuf, work;
     std::atomic<float> previewDb { 0.0f };
     double fs = 48000.0;
-    int maxBlock = 64, channels = 2, osIndex = 0, lookIndex = 0, latency = 0;
+    int maxBlock = 64, channels = 2, osIndex = 0, latency = 0;
+    float lookMs = 1.9f;
     bool prepared = false;
 
     // history frame accumulation (~2.5 ms frames)

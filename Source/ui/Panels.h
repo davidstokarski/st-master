@@ -150,7 +150,16 @@ private:
     const juce::String text;
 };
 
-/** Footer: Oversampling, True Peak, Dither, DC, 1:1, EXT on the left; Global Lock, In, Out and Bypass on the right. */
+/** The limiter's lookahead: a number like In and Out, but out of the wheel's reach, because it changes the latency. Its menu has the
+    times that are steady down to a round bass frequency. */
+class LookaheadBox : public st::NumberBox
+{
+public:
+    LookaheadBox (juce::RangedAudioParameter&, juce::UndoManager*);
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}
+};
+
+/** Footer: Oversampling, Lookahead, True Peak, Dither, DC, 1:1, EXT on the left; Global Lock, In, Out and Bypass on the right. */
 class FooterBar : public juce::Component, private juce::Timer
 {
 public:
@@ -164,7 +173,8 @@ public:
 
 private:
     StMasterProcessor& proc;
-    st::Dropdown oversampling, lookahead;
+    st::Dropdown oversampling;
+    LookaheadBox lookahead;
     FooterKey truePeak, dc, unity, external, bypass;
     st::FlatButton dither { "", "Dither for the bit depth you export to (click for bit depth and noise shaping)" };
     st::FlatButton lock { "", "" };

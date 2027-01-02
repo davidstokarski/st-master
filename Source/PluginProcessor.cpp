@@ -21,6 +21,7 @@ void StMasterProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
     dc.bind (s, ids::dcFilter);                 dither.bind (s, ids::dither);
     shaping.bind (s, ids::noiseShaping);        external.bind (s, ids::external);
     bypass.bind (s, ids::bypass);               lookahead.bind (s, ids::lookahead);
+    lookaheadStep.bind (s, ids::lookaheadStep);
 }
 
 StMasterProcessor::StMasterProcessor()
@@ -35,7 +36,7 @@ StMasterProcessor::StMasterProcessor()
     st::Knob::setDoubleClickEntersValue (true);  // double-click types a value, Cmd-click resets
     ab.keepParameters = getSessionParameters();
     updateKeepParameters();
-    for (auto& id : { ids::oversampling, ids::lookahead }) apvts.addParameterListener (id, this);
+    for (auto& id : { ids::oversampling, ids::lookahead, ids::lookaheadStep }) apvts.addParameterListener (id, this);
     engine.inputMeter = &inputMeter;
     startTimerHz (10);
 }
@@ -44,7 +45,7 @@ StMasterProcessor::~StMasterProcessor()
 {
     unregisterInstance();
     stopTimer();
-    for (auto& id : { ids::oversampling, ids::lookahead }) apvts.removeParameterListener (id, this);
+    for (auto& id : { ids::oversampling, ids::lookahead, ids::lookaheadStep }) apvts.removeParameterListener (id, this);
     cancelPendingUpdate();
 }
 
@@ -82,17 +83,40 @@ void StMasterProcessor::stateRestored()
     applyPendingChanges();
 }
 
+/** 0.2.8 had its lookahead as one of four entries: what it saved comes in with that time. */
+void StMasterProcessor::prepareState (juce::ValueTree& state, const juce::ValueTree& saved, Origin) const
+{
+    static const juce::Identifier idName ("id"), valueName ("value");
+    if (saved.getChildWithProperty (idName, ids::lookahead).isValid()) return;
+    auto step = state.getChildWithProperty (idName, ids::lookaheadStep);
+    if (! step.isValid()) return;                        // older still: the default
+    const float ms = lookaheadOf (limits::lookaheadDefault, juce::roundToInt ((float) step.getProperty (valueName, 0.0f)));
+    step.setProperty (valueName, 0.0f, nullptr);
+    auto time = state.getChildWithProperty (idName, ids::lookahead);
+    if (! time.isValid()) state.appendChild (time = juce::ValueTree (step.getType(), { { idName, ids::lookahead } }), nullptr);
+    time.setProperty (valueName, ms, nullptr);
+}
+
+void StMasterProcessor::parameterChanged (const juce::String& id, float)
+{
+    if (id != ids::lookahead) { triggerAsyncUpdate(); return; }
+    // a time that is being dragged: each new one is a new latency and a short gap, so it waits for the value to rest (timerCallback)
+    lookaheadMoved.store (juce::Time::getMillisecondCounter());
+    lookaheadPending.store (true);
+}
+
 void StMasterProcessor::applyPendingChanges()
 {
     if (! prepared.load (std::memory_order_acquire)) return;
     const int os = juce::jlimit (0, limits::numOversampling - 1, refs.oversampling.getInt());
-    const int look = juce::jlimit (0, limits::numLookahead - 1, refs.lookahead.getInt());
-    if (os != engine.getOversampling() || look != engine.getLookahead())
+    const float look = getLookaheadMs();
+    const bool otherLook = ! juce::exactlyEqual (look, engine.getLookahead());
+    if (os != engine.getOversampling() || otherLook)
     {
         // the oversampled stages and the limiter's window allocate: never on the audio thread
         suspendProcessing (true);
         if (os != engine.getOversampling()) engine.setOversampling (os);
-        if (look != engine.getLookahead()) engine.setLookahead (look);
+        if (otherLook) engine.setLookahead (look);
         suspendProcessing (false);
     }
     setLatencySamples (engine.getLatencySamples());
@@ -126,7 +150,7 @@ void StMasterProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     updateEngineSettings();
     watcher.mark();
     engine.setOversampling (juce::jlimit (0, limits::numOversampling - 1, refs.oversampling.getInt()));
-    engine.setLookahead (juce::jlimit (0, limits::numLookahead - 1, refs.lookahead.getInt()));
+    engine.setLookahead (getLookaheadMs());
     engine.prepare (sampleRate, kChunk, juce::jlimit (1, 2, getMainBusNumOutputChannels()));
     prepared.store (true, std::memory_order_release);
     setLatencySamples (engine.getLatencySamples());
@@ -199,6 +223,11 @@ void StMasterProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 //==============================================================================
 void StMasterProcessor::timerCallback()
 {
+    if (lookaheadPending.load() && (juce::int32) (juce::Time::getMillisecondCounter() - lookaheadMoved.load()) >= lookaheadRest)   // (signed: it may have moved just now)
+    {
+        lookaheadPending.store (false);
+        applyPendingChanges();
+    }
     if (engine.loudness.poll())
     {
         if (previewService >= 0) setPreviewService (previewService);   // follow the measurement

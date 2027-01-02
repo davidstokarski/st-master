@@ -10,6 +10,7 @@
 #include <st_shell/testing/st_load.h>
 #include <st_shell/testing/st_window.h>
 #include "PlainWaveRaster.h"
+#include <algorithm>
 
 using namespace stmaster;
 
@@ -269,17 +270,21 @@ static void testLatencyAndNulls()
     }
 }
 
+/** Lookaheads for the tests: the ends, the four times of 0.2.8 and one in between. */
+static constexpr float lookTimes[] { limits::lookaheadMin, 1.9f, 2.4f, 3.0f, 5.0f, limits::lookaheadMax };
+static juce::String ms (float v) { return juce::String (v, 1) + " ms"; }
+
 /** Delta alone: as loud as it was in the input, whatever the make-up, Out, 1:1, oversampling and Lookahead do; even while the
     threshold moves; what the meters show is what is played; and presets and A / B leave it and Bypass alone. */
 static void testDelta()
 {
     std::cout << "Delta: at the level of the input, without make-up\n";
     const auto in = music (48000.0, 3.0, 1.4f);
-    auto make = [] (int os, int look, float threshold, bool unity, float out, bool delta, float balance = 60.0f)
+    auto make = [] (int os, float look, float threshold, bool unity, float out, bool delta, float balance = 60.0f)
     {
         auto p = makeProcessor();
         setParam (*p, ids::oversampling, (float) os);
-        setParam (*p, ids::lookahead, (float) look);
+        setParam (*p, ids::lookahead, look);
         p->applyPendingChanges();
         setParam (*p, ids::threshold, threshold);
         setParam (*p, ids::unityGain, unity ? 1.0f : 0.0f);
@@ -289,12 +294,12 @@ static void testDelta()
         return p;
     };
     auto rmsDb = [] (const juce::AudioBuffer<float>& b) { return juce::Decibels::gainToDecibels (b.getRMSLevel (0, 24000, b.getNumSamples() - 24000)); };
-    for (int look = 0; look < limits::numLookahead; ++look)
+    for (const float look : lookTimes)
     {
         float peak = 0.0f, rms = 0.0f;       // without oversampling
         for (int os = 0; os < limits::numOversampling; ++os)
         {
-            const auto what = getOversamplingNames()[os] + ", " + getLookaheadNames()[look];
+            const auto what = getOversamplingNames()[os] + ", " + ms (look);
             const auto b = run (*make (os, look, -9.0f, false, -1.0f, true), in), c = run (*make (os, look, -9.0f, true, -6.0f, true), in);
             float apart = 0.0f;
             for (int ch = 0; ch < 2; ++ch)
@@ -309,7 +314,7 @@ static void testDelta()
 
     // the output without its make-up + Delta = the input, at every oversampling. Through EXT with the input as its own key: the same work
     // without the guard, which trims what the oversampling filters overshoot and is not in Delta
-    for (int look = 0; look < limits::numLookahead; ++look)
+    for (const float look : lookTimes)
         for (int os = 0; os < limits::numOversampling; ++os)
         {
             dsp::EngineSettings s;
@@ -338,7 +343,7 @@ static void testDelta()
                     for (int i = juce::jmax (0, 4800 - pos); i < 256; ++i)
                         err = juce::jmax (err, std::abs (a.getSample (c, i) * juce::Decibels::decibelsToGain (-8.0f) + b.getSample (c, i) - in.getSample (c, pos + i - lat)));
             }
-            check (err < 1.0e-4f, getOversamplingNames()[os] + ", " + getLookaheadNames()[look] + ": the output less 8 dB + Delta = the input (" + juce::String (err, 7) + ")");
+            check (err < 1.0e-4f, getOversamplingNames()[os] + ", " + ms (look) + ": the output less 8 dB + Delta = the input (" + juce::String (err, 7) + ")");
         }
 
     // the threshold on the move, as fast as a hand drags it: Delta has no steps that the output at 1:1 doesn't have
@@ -437,10 +442,10 @@ static void testUnityAndGain()
 }
 
 /** Distortion (dB) of a full-scale sine 6 dB over the threshold. */
-static double thd (float bal, double hz, int lookahead = 0)
+static double thd (float bal, double hz, float lookahead = limits::lookaheadDefault)
 {
     auto p = makeProcessor();
-    setParam (*p, ids::lookahead, (float) lookahead);
+    setParam (*p, ids::lookahead, lookahead);
     p->applyPendingChanges();
     setParam (*p, ids::threshold, -6.0f);
     setParam (*p, ids::unityGain, 1.0f);
@@ -486,18 +491,25 @@ static void testBalanceShape()
 static void testLookahead()
 {
     std::cout << "Lookahead: latency, bypass and Delta aligned, the ceiling, and cleaner bass\n";
-    check (getLookaheadNames().size() == limits::numLookahead && dsp::HybridPlus::lookaheads.size() == limits::numLookahead, "a window for every choice");
-    for (int look = 0; look < limits::numLookahead; ++look)
+    // the hold: never shorter than the window, without a jump, and what 0.2.8 had at its four times
+    for (int i = 1; i < 100; ++i)
     {
-        check (juce::exactlyEqual (getLookaheadNames()[look].getFloatValue(), dsp::HybridPlus::lookaheads[(size_t) look].windowMs), "choice " + juce::String (look) + " is the window it says");
+        const float a = (float) i / 10.0f, b = (float) (i + 1) / 10.0f, ha = dsp::HybridPlus::holdFor (a), hb = dsp::HybridPlus::holdFor (b);
+        check (ha >= a && hb > ha && hb - ha < 0.4f, "the hold grows evenly at " + ms (a));
+        check (juce::exactlyEqual (lookaheadOf (a + 0.00001f, 0), a) && juce::exactlyEqual (lookaheadOf (a - 0.00001f, 0), a), ms (a) + " is a clean value");
+    }
+    for (const auto& [window, hold] : { std::pair { 1.9f, 1.9f }, { 3.0f, 6.0f }, { 5.0f, 10.0f }, { 10.0f, 20.0f } })
+        check (juce::exactlyEqual (dsp::HybridPlus::holdFor (window), hold), ms (window) + " holds as in 0.2.8");
+    for (const float look : lookTimes)
+    {
         for (const double sr : { 44100.0, 48000.0 })
             for (const int os : { 0, 2, 6 })
             {
-                const auto what = getLookaheadNames()[look] + ", " + getOversamplingNames()[os] + " at " + juce::String (sr);
+                const auto what = ms (look) + ", " + getOversamplingNames()[os] + " at " + juce::String (sr);
                 auto p = makeProcessor (sr);
                 const int shortest = p->getLatencySamples();
                 setParam (*p, ids::oversampling, (float) os);
-                setParam (*p, ids::lookahead, (float) look);
+                setParam (*p, ids::lookahead, look);
                 p->applyPendingChanges();
                 const int lat = p->getLatencySamples();
                 juce::AudioBuffer<float> in (2, 8192);
@@ -507,12 +519,12 @@ static void testLookahead()
                 int at = 0;
                 for (int i = 0; i < out.getNumSamples(); ++i) if (std::abs (out.getSample (0, i)) > std::abs (out.getSample (0, at))) at = i;
                 check (at - 1000 == lat, what + ": an impulse after " + juce::String (at - 1000) + " samples, latency " + juce::String (lat));
-                if (os == 0) check (lat - shortest == juce::roundToInt (dsp::HybridPlus::lookaheads[(size_t) look].windowMs * 0.001 * sr) - juce::roundToInt (0.0019 * sr),
+                if (os == 0) check (lat - shortest == juce::roundToInt (look * 0.001 * sr) - juce::roundToInt (1.9f * 0.001 * sr),
                                     what + ": only the window adds latency");
                 // another instance prepared with the choice already set (a session that is loaded before playback)
                 StMasterProcessor q;
                 setParam (q, ids::oversampling, (float) os);
-                setParam (q, ids::lookahead, (float) look);
+                setParam (q, ids::lookahead, look);
                 q.setPlayConfigDetails (2, 2, sr, 512);
                 q.prepareToPlay (sr, 512);
                 check (q.getLatencySamples() == lat, what + ": the same latency when it is set before playback");
@@ -520,13 +532,13 @@ static void testLookahead()
     }
 
     const auto in = music (48000.0, 3.0, 1.6f);
-    for (int look = 1; look < limits::numLookahead; ++look)
+    for (const float look : lookTimes)
     {
-        const auto name = getLookaheadNames()[look];
+        const auto name = ms (look);
         auto make = [&] (float balance, int os = 0)
         {
             auto p = makeProcessor();
-            setParam (*p, ids::lookahead, (float) look);
+            setParam (*p, ids::lookahead, look);
             setParam (*p, ids::oversampling, (float) os);
             p->applyPendingChanges();
             setParam (*p, ids::threshold, -9.0f);
@@ -562,23 +574,99 @@ static void testLookahead()
     for (const float balance : { 0.0f, 50.0f })
         for (const double hz : { 41.0, 50.0, 100.0 })
         {
-            double d[limits::numLookahead];
+            double d[limits::lookaheadSteps.size()];
             juce::StringArray text;
-            for (int look = 0; look < limits::numLookahead; ++look) { d[look] = thd (balance, hz, look); text.add (juce::String (d[look], 1)); }
+            for (size_t i = 0; i < limits::lookaheadSteps.size(); ++i) { d[i] = thd (balance, hz, limits::lookaheadSteps[i]); text.add (juce::String (d[i], 1)); }
             const auto what = juce::String (hz) + " Hz, balance " + juce::String (balance) + ": " + text.joinIntoString (", ") + " dB";
             std::cout << "  " << what << "\n";
             check (d[1] < d[0] - 9.0 && d[2] < juce::jmax (d[1] - 15.0, -90.0) && d[3] < -90.0, "longer is cleaner at " + what);
         }
-    check (std::abs (thd (100.0f, 50.0, 3) - thd (100.0f, 50.0)) < 0.01, "pure clipping has no lookahead to lengthen");
+    check (std::abs (thd (100.0f, 50.0, 10.0f) - thd (100.0f, 50.0)) < 0.01, "pure clipping has no lookahead to lengthen");
 
     // presets: Global Lock keeps it, without the lock a preset that says nothing of it has the shortest
     auto p = makeProcessor();
-    setParam (*p, ids::lookahead, 2.0f);
+    auto set = [] (StMasterProcessor& q, const juce::String& id) { return q.apvts.getRawParameterValue (id)->load(); };
+    setParam (*p, ids::lookahead, 4.2f);
     p->presets.loadPreset (3);
-    check (juce::approximatelyEqual (p->apvts.getRawParameterValue (ids::lookahead)->load(), 2.0f), "Global Lock keeps the lookahead");
+    check (std::abs (set (*p, ids::lookahead) - 4.2f) < 1.0e-4f, "Global Lock keeps the lookahead");
     p->setGlobalLock (false);
     p->presets.loadPreset (4);
-    check (juce::approximatelyEqual (p->apvts.getRawParameterValue (ids::lookahead)->load(), 0.0f), "without it a preset loads its own");
+    check (std::abs (set (*p, ids::lookahead) - 1.9f) < 1.0e-4f, "without it a preset loads its own");
+}
+
+/** The list of four that 0.2.8 had: its sessions, its presets and a host that still automates it. And what a drag does to the latency. */
+static void testLookaheadSteps()
+{
+    std::cout << "Lookahead: sessions, presets and automation of 0.2.8, and a value on the move\n";
+    auto plain = [] (StMasterProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+    auto latencyOf = [] (float look) { auto p = makeProcessor (44100.0); setParam (*p, ids::lookahead, look); p->applyPendingChanges(); return p->getLatencySamples(); };
+    for (int step = 0; step < (int) limits::lookaheadSteps.size(); ++step)
+    {
+        const float want = limits::lookaheadSteps[(size_t) step];
+        // a session as 0.2.8 wrote it: without the new parameter
+        StMasterProcessor old;
+        setParam (old, ids::lookaheadStep, (float) step);
+        juce::MemoryBlock data;
+        old.getStateInformation (data);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+        bool gone = false;
+        std::function<void (juce::XmlElement&)> strip = [&] (juce::XmlElement& e)
+        {
+            for (auto* c = e.getFirstChildElement(); c != nullptr;)
+            {
+                auto* next = c->getNextElement();
+                if (c->getStringAttribute ("id") == ids::lookahead) { e.removeChildElement (c, true); gone = true; }
+                else strip (*c);
+                c = next;
+            }
+        };
+        if (xml != nullptr) strip (*xml);
+        check (gone, "the session is one without the new parameter");
+        if (! gone) return;
+        juce::AudioProcessor::copyXmlToBinary (*xml, data);
+
+        auto p = makeProcessor (44100.0);
+        setParam (*p, ids::lookahead, 7.7f);
+        p->setStateInformation (data.getData(), (int) data.getSize());
+        check (std::abs (plain (*p, ids::lookahead) - want) < 1.0e-4f && plain (*p, ids::lookaheadStep) < 0.5f && juce::exactlyEqual (p->getLookaheadMs(), want),
+               "a session of 0.2.8 with " + ms (want) + " has it in the new parameter (" + ms (plain (*p, ids::lookahead)) + ")");
+        st::pumpMessages (0.05);                 // (the rest of loading a session; much less than a value on the move waits)
+        check (p->getLatencySamples() == latencyOf (want), "... and its latency");
+        // and on from there: saved and loaded again
+        juce::MemoryBlock again;
+        p->getStateInformation (again);
+        StMasterProcessor q;
+        q.setStateInformation (again.getData(), (int) again.getSize());
+        check (juce::exactlyEqual (q.getLookaheadMs(), want) && plain (q, ids::lookaheadStep) < 0.5f, "... which a session of this version keeps");
+
+        // automation of the old parameter wins, and the time that is set is back when it goes to its first entry
+        setParam (*p, ids::lookahead, 4.2f);
+        setParam (*p, ids::lookaheadStep, (float) step);
+        p->applyPendingChanges();
+        check (juce::exactlyEqual (p->getEngine().getLookahead(), step == 0 ? 4.2f : want), "the old parameter at " + ms (want));
+        setParam (*p, ids::lookaheadStep, 0.0f);
+        p->applyPendingChanges();
+        check (juce::exactlyEqual (p->getEngine().getLookahead(), 4.2f), "... and back at its first entry");
+    }
+
+    // on the move nothing is prepared anew; at rest it is, once
+    auto p = makeProcessor();
+    const int before = p->getLatencySamples();
+    for (int i = 0; i < 12; ++i)
+    {
+        setParam (*p, ids::lookahead, 2.0f + 0.5f * (float) i);
+        st::pumpMessages (0.05);
+        check (p->getLatencySamples() == before, "the latency waits while the value moves (" + juce::String (i) + ")");
+    }
+    for (int i = 0; i < 100 && p->getLatencySamples() == before; ++i) st::pumpMessages (0.02);
+    check (juce::exactlyEqual (p->getEngine().getLookahead(), 7.5f) && p->getLatencySamples() - before == juce::roundToInt (7.5 * 48.0) - juce::roundToInt (1.9 * 48.0), "at rest the engine has it (" + ms (p->getEngine().getLookahead()) + ")");
+
+    // typing: numbers with and without a unit, and nothing outside the range
+    auto& param = p->param (ids::lookahead);
+    auto typed = [&] (const juce::String& text) { const auto v = st::params::readValue (param, text); return v.has_value() ? param.convertFrom0to1 (*v) : -1.0f; };
+    check (std::abs (typed ("4.2") - 4.2f) < 1.0e-4f && std::abs (typed ("2.35 ms") - 2.4f) < 0.06f && std::abs (typed ("50") - 10.0f) < 1.0e-4f && std::abs (typed ("0") - 0.1f) < 1.0e-4f,
+           "typed: " + ms (typed ("4.2")) + ", " + ms (typed ("2.35 ms")) + ", " + ms (typed ("50")) + ", " + ms (typed ("0")));
+    check (param.getCurrentValueAsText() == "7.5 ms" && std::abs (param.convertFrom0to1 (param.getDefaultValue()) - 1.9f) < 1.0e-4f, "shown with its unit, and 1.9 ms by default");
 }
 
 static void testLinks()
@@ -1084,7 +1172,7 @@ static void testWheelAtRest()
     int menus = 0;
     std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
     {
-        if (auto* menu = dynamic_cast<st::Dropdown*> (&c))
+        if (auto* menu = dynamic_cast<st::ParameterControl*> (&c); menu != nullptr && (dynamic_cast<st::Dropdown*> (&c) != nullptr || dynamic_cast<LookaheadBox*> (&c) != nullptr))
         {
             const auto values = all();
             turn (d.getLocalPoint (menu, menu->getLocalBounds().toFloat().getCentre()), -3);
@@ -1094,7 +1182,7 @@ static void testWheelAtRest()
         for (auto* child : c.getChildren()) visit (*child);
     };
     visit (*ed);
-    check (menus == 2, "Oversampling and Lookahead are the menus of the window");
+    check (menus == 2, "these are Oversampling and Lookahead");
 
     setParam (*p, ids::threshold, -6.0f);
     st::WheelTurn::endAny();
@@ -1491,31 +1579,41 @@ static void testRest()
 
 int runStateCompat (int& numChecks);   // StateCompat.cpp
 
-static int runTests()
+/** All of them, or only those named after --only (Ceiling Delta ...): parts that can run side by side. */
+static int runTests (const juce::StringArray& only)
 {
-    testPicture();
-    testStoredPictures();
-    testRest();
-    testCeiling();
-    testTruePeak();
-    testLatencyAndNulls();
-    testDelta();
-    testSampleRates();
-    testUnityAndGain();
-    testBalanceShape();
-    testLookahead();
-    testLinks();
-    testDither();
-    testLoudness();
-    testStress();
-    testGestures();
-    testDisplay();
-    testWheelAtRest();
-    testTypedThreshold();
-    {
-        int checks = 0;
-        failures += runStateCompat (checks);
-    }
+    const std::pair<const char*, void (*)()> tests[] {
+        { "Picture", testPicture },
+        { "StoredPictures", testStoredPictures },
+        { "Rest", testRest },
+        { "Ceiling", testCeiling },
+        { "TruePeak", testTruePeak },
+        { "LatencyAndNulls", testLatencyAndNulls },
+        { "Delta", testDelta },
+        { "SampleRates", testSampleRates },
+        { "UnityAndGain", testUnityAndGain },
+        { "BalanceShape", testBalanceShape },
+        { "Lookahead", testLookahead },
+        { "LookaheadSteps", testLookaheadSteps },
+        { "Links", testLinks },
+        { "Dither", testDither },
+        { "Loudness", testLoudness },
+        { "Stress", testStress },
+        { "Gestures", testGestures },
+        { "Display", testDisplay },
+        { "WheelAtRest", testWheelAtRest },
+        { "TypedThreshold", testTypedThreshold },
+        { "StateCompat", [] { int checks = 0; failures += runStateCompat (checks); } },
+    };
+    for (const auto& name : only)
+        check (std::any_of (std::begin (tests), std::end (tests), [&] (const auto& t) { return name == t.first; }), "there is a test called " + name);
+    for (const auto& t : tests)
+        if (only.isEmpty() || only.contains (t.first))
+        {
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            t.second();
+            if (! only.isEmpty()) std::cout << "[" << t.first << ": " << juce::String ((juce::Time::getMillisecondCounterHiRes() - start) / 1000.0, 1) << " s]\n";
+        }
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }
@@ -1554,5 +1652,8 @@ int main (int argc, char** argv)
         int checks = 0;
         return runStateCompat (checks) == 0 ? 0 : 1;
     }
-    return runTests();
+    juce::StringArray only;
+    if (const int at = args.indexOf ("--only"); at >= 0)
+        for (int i = at + 1; i < args.size(); ++i) only.add (args[i]);
+    return runTests (only);
 }

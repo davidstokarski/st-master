@@ -6,7 +6,6 @@ namespace stmaster
 using namespace st::params;
 
 juce::StringArray getOversamplingNames() { return { "Off", "2x", "4x", "8x", "16x", "32x", "64x" }; }
-juce::StringArray getLookaheadNames()    { return { "1.9 ms", "3 ms", "5 ms", "10 ms" }; }
 juce::StringArray getDitherNames()       { return { "Off", "16", "18", "20", "22", "24" }; }
 juce::StringArray getNoiseShapingNames() { return { "None", "Basic", "Optimized", "Weighted" }; }
 
@@ -16,9 +15,15 @@ int ditherBits (int choice) noexcept
     return bits[juce::jlimit (0, 5, choice)];
 }
 
+float lookaheadOf (float ms, int step) noexcept
+{
+    if (step > 0) return limits::lookaheadSteps[(size_t) juce::jmin (step, (int) limits::lookaheadSteps.size() - 1)];
+    return (float) juce::roundToInt (10.0f * juce::jlimit (limits::lookaheadMin, limits::lookaheadMax, ms)) / 10.0f;
+}
+
 juce::StringArray getGlobalLockParameters()
 {
-    return { ids::threshold, ids::inputGain, ids::output, ids::unityGain, ids::oversampling, ids::lookahead,
+    return { ids::threshold, ids::inputGain, ids::output, ids::unityGain, ids::oversampling, ids::lookahead, ids::lookaheadStep,
              ids::truePeak, ids::dcFilter, ids::dither, ids::noiseShaping };
 }
 
@@ -88,7 +93,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         layout.add (std::move (g));
     }
     // what came after the first release: at the end and with a higher version hint, so the others keep their places in every host
-    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ids::lookahead, 2 }, "Lookahead", getLookaheadNames(), 0));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ids::lookaheadStep, 2 }, "Lookahead (as in 0.2.8)", juce::StringArray { "1.9 ms", "3 ms", "5 ms", "10 ms" }, 0));
+    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { ids::lookahead, 3 }, "Lookahead", linear (limits::lookaheadMin, limits::lookaheadMax, 0.1f), limits::lookaheadDefault,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float v, int) { return juce::String (v, 1) + " ms"; })
+            .withValueFromStringFunction ([] (const juce::String& s) { return plainNumbers (s).retainCharacters (".0123456789").getFloatValue(); })));
     return layout;
 }
 

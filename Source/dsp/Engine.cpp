@@ -6,7 +6,6 @@ namespace stmaster::dsp
 namespace
 {
     constexpr int kMaxOsIndex = 6;   // 64x
-    constexpr int kMaxLookIndex = (int) HybridPlus::lookaheads.size() - 1;   // the longest
 }
 
 void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
@@ -17,14 +16,14 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
 
     oversampler.prepare (fs, maxBlock, 4, kMaxOsIndex);   // main + side chain
     oversampler.setFactorIndex (osIndex);
-    hybrid.prepare (fs, 1 << osIndex, channels, lookIndex);
+    hybrid.prepare (fs, 1 << osIndex, channels, lookMs);
     guard.prepare (fs, channels);
     dither.prepare (fs);
     dc.prepare (fs, channels, 5.0);
     loudness.prepare (fs, channels);
 
     int maxLatency = 0;
-    for (int i = 0; i <= kMaxOsIndex; ++i) maxLatency = juce::jmax (maxLatency, oversampler.getLatencySamples (i) + HybridPlus::latencyFor (fs, kMaxLookIndex));
+    for (int i = 0; i <= kMaxOsIndex; ++i) maxLatency = juce::jmax (maxLatency, oversampler.getLatencySamples (i) + HybridPlus::latencyFor (fs, maxLookaheadMs));
     dryDelay.prepare (channels, maxLatency);
     deltaDelay.prepare (channels, guard.getLatency());
     deltaDelay.setDelay (guard.getLatency());
@@ -71,15 +70,15 @@ void Engine::setOversampling (int index)
     prepareHybrid();
 }
 
-void Engine::setLookahead (int index)
+void Engine::setLookahead (float ms)
 {
-    lookIndex = juce::jlimit (0, kMaxLookIndex, index);
+    lookMs = juce::jlimit (0.0f, maxLookaheadMs, ms);
     if (prepared) prepareHybrid();
 }
 
 void Engine::prepareHybrid()
 {
-    hybrid.prepare (fs, 1 << osIndex, channels, lookIndex);
+    hybrid.prepare (fs, 1 << osIndex, channels, lookMs);
     hybrid.setSettings (settings.hybrid);
     updateLatency();
     reset();
@@ -87,7 +86,7 @@ void Engine::prepareHybrid()
 
 int Engine::latencyFor (int i) const noexcept
 {
-    return oversampler.getLatencySamples (juce::jlimit (0, kMaxOsIndex, i)) + HybridPlus::latencyFor (fs, lookIndex) + guard.getLatency();
+    return oversampler.getLatencySamples (juce::jlimit (0, kMaxOsIndex, i)) + HybridPlus::latencyFor (fs, lookMs) + guard.getLatency();
 }
 
 void Engine::updateLatency() noexcept

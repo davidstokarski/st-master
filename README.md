@@ -45,7 +45,7 @@ or copy `ST Master.vst3` to `~/.vst3/`.
 
 Two gain computers feed one final smoothing stage, at the oversampled rate:
 
-- a **lookahead limiter** (**Lookahead**, 1.9 to 10 ms): sliding minimum of the needed gain reduction, a moving average
+- a **lookahead limiter** (**Lookahead**, 0.1 to 10 ms): sliding minimum of the needed gain reduction, a moving average
   over the window (full depth exactly at the peak), then the short **Release**. Its reduction is split into a slow
   *sustain* part and a fast *transient* part, each with its own stereo link (**Sustain**, **Transients**, chained by
   default);
@@ -58,8 +58,8 @@ low-passed (first order, ~20 kHz down to 7 kHz), so high-frequency peaks (snare 
 low end is limited; above 50 % a growing share of all the reduction goes to the clipper, until 100 % is pure clipping.
 
 A limiter distorts bass when its gain recovers between one crest of the wave and the next, which are 10 ms apart at
-50 Hz. With 1.9 ms it does; the longer windows hold the gain for twice their length before it recovers, so it stays still
-down to about 80 Hz (3 ms), 50 Hz (5 ms) and 25 Hz (10 ms). Distortion of a sine 6 dB over the threshold, at Balance
+50 Hz. With 1.9 ms it does; from 3 ms on the gain is held for twice the window before it recovers, so it stays still
+down to about 80 Hz (3 ms), 50 Hz (5 ms) and 25 Hz (10 ms). Times in between do what you would expect. Distortion of a sine 6 dB over the threshold, at Balance
 50 % (at 0 % it is the same or lower):
 
 | Lookahead | 41 Hz | 50 Hz | 100 Hz |
@@ -74,7 +74,7 @@ What the clipper takes stays distortion, so it does less above Balance 50 % and 
 
 After the downsampling filters a short **ceiling guard** (1 ms lookahead, on sample peaks or on 4x-interpolated true
 peaks) makes sure nothing passes the ceiling, then dither is the very last step. Latency only depends on oversampling and
-Lookahead (6.0 ms with oversampling off and the shortest Lookahead at 48 kHz, 14.1 ms with the longest), so nothing moves
+Lookahead (6.0 ms with oversampling off and 1.9 ms of Lookahead at 48 kHz; with 0.1 ms it is 1.8 ms less, with 10 ms 8.1 ms more), so nothing moves
 when you change other settings.
 
 ## Controls
@@ -89,8 +89,9 @@ when you change other settings.
   Presets and A/B leave Delta and Bypass as they are, with or without Global Lock, and Bypass wins over Delta.
 - **Balance** (0 to 100 %, default 50), **Smooth** (0.083 to 3 ms), **Release** (0.10 to 0.40 ms),
   **Transients** and **Sustain** links (0 to 100 %, chained by default; click the chain to set them separately).
-- Footer: **Oversampling** (off to 64x) and **Lookahead** of the limiter (1.9, 3, 5 or 10 ms: longer = cleaner bass), both out of
-  the wheel's reach because they change the latency, **True Peak**, **Dither** (16 to 24 bit; noise shaping None, Basic,
+- Footer: **Oversampling** (off to 64x) and **Lookahead** of the limiter (0.1 to 10 ms, default 1.9: longer = cleaner bass). Drag
+  Lookahead or double-click to type it; it takes effect when the value rests, with a very short gap in the sound. Its right-click
+  menu has 1.9, 3, 5 and 10 ms. Both are out of the wheel's reach because they change the latency. **True Peak**, **Dither** (16 to 24 bit; noise shaping None, Basic,
   Optimized or Weighted; never above the ceiling; silent after half a second of digital silence), **DC** filter,
   **1:1** (no make-up: peaks land at threshold + Out), **EXT** (side-chain input drives the gain reduction),
   **Global Lock** (presets change only the sound controls and keep levels and output settings), **In**, **Out**,

@@ -276,13 +276,13 @@ void WaveDisplay::mouseMove (const juce::MouseEvent& e)
 {
     const bool line = turnedOrOver (e);
     const bool ro = readoutBounds().expanded (4.0f).contains (e.position) || deltaBounds().expanded (3.0f).contains (e.position);
-    const bool dl = deltaBounds().expanded (2.0f).contains (e.position);
+    const bool dl = overDelta (e.position);
     if (line != hoverLine || ro != hoverReadout || dl != hoverDelta) { hoverLine = line; hoverReadout = ro; hoverDelta = dl; repaint(); }
     setMouseCursor (dl ? juce::MouseCursor::PointingHandCursor : (line ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor));
-    setTooltip (dl ? juce::String ("Delta: hear only what is being removed. Click to switch it on / off, or press and hold to listen until you let go "
-                     "(drag up or down while holding to move the threshold).")
+    setTooltip (dl ? juce::String ("Delta: hear only what is being removed, as loud as it was in the input. Click to switch it on / off, or press "
+                     "and hold to listen until you let go (drag up or down while holding to move the threshold).")
                    : (line ? juce::String ("Threshold: drag down for more gain reduction (and more loudness unless 1:1 is on). Shift = fine, "
-                             "double-click the readout to type a value (4 = -4.00 dB), ") + st::platform::kAltKey + "-click to reset."
+                             "double-click to type a value (4 = -4.00 dB), ") + st::platform::kCmdKey + "-click to reset."
                            : juce::String ("Your input, scrolling: grey up to the threshold, a faint outline above it; purple from the top = gain reduction.")));
 }
 
@@ -322,7 +322,13 @@ void WaveDisplay::mouseDown (const juce::MouseEvent& e)
     if (e.getNumberOfClicks() < 3) st::ValueEntry::closeAny();     // what was typed comes before this
     st::WheelTurn::endAny();
     trail.begin (e);
-    if (deltaBounds().expanded (2.0f).contains (e.position))
+    if (e.mods.isPopupMenu())
+    {
+        if (overDelta (e.position)) showDeltaMenu();
+        else if (overLine (e.position)) showThresholdMenu();
+        return;
+    }
+    if (overDelta (e.position))
     {
         // press: Delta on now; a long press ends when released, a click toggles
         deltaWasOn = raw (proc, ids::delta) > 0.5f;
@@ -335,7 +341,7 @@ void WaveDisplay::mouseDown (const juce::MouseEvent& e)
     if (! overLine (e.position)) return;
     if (e.mods.isAltDown() || e.mods.isCommandDown())
     {
-        setThresholdAsStep (proc.param (ids::threshold).getDefaultValue());
+        resetThreshold();
         return;
     }
     beginThresholdDrag();
@@ -381,7 +387,25 @@ void WaveDisplay::letGoOfDelta (bool on)
 
 void WaveDisplay::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (readoutBounds().contains (e.position)) showEntry();
+    if (! e.mods.isAnyModifierKeyDown() && ! e.mods.isPopupMenu() && ! overDelta (e.position) && overLine (e.position)) showEntry();
+}
+
+void WaveDisplay::showThresholdMenu()
+{
+    st::showParameterMenu (*this, proc.param (ids::threshold), [this] { resetThreshold(); },
+                           [this] (juce::PopupMenu& m) { m.addItem ("Enter value...", [this] { showEntry(); }); });
+}
+
+void WaveDisplay::showDeltaMenu()
+{
+    st::showParameterMenu (*this, proc.param (ids::delta), [this]
+    {
+        // as a click that switches it off
+        proc.undoManager.beginNewTransaction();
+        deltaWasOn = deltaOn();
+        deltaHeld = true;
+        letGoOfDelta (false);
+    });
 }
 
 void WaveDisplay::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)

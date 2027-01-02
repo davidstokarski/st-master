@@ -935,6 +935,60 @@ static void testDisplay()
         check (! delta(), "letting go ends it");
     }
 
+    // anywhere along the line, and on its readout: typed, reset, and the menu on a right-click (asked for from the host, never opened)
+    struct Host : juce::AudioProcessorEditorHostContext
+    {
+        std::unique_ptr<juce::HostProvidedContextMenu> getContextMenuForParameter (const juce::AudioProcessorParameter* q) const override { asked = q; return {}; }
+        mutable const juce::AudioProcessorParameter* asked = nullptr;
+    };
+    for (const float x : { 20.0f, 50.0f, 160.0f, 500.0f, d.getPlot().getRight() - 50.0f })
+    {
+        const auto where = " at " + juce::String (x);
+        for (const int mod : { (int) juce::ModifierKeys::commandModifier, (int) juce::ModifierKeys::altModifier })
+        {
+            setParam (*p, ids::threshold, -7.0f);
+            const juce::Point<float> at (x, d.dbToY (-7.0f));
+            st::testing::click (d, at, mod);
+            isAt (0.0f, "Cmd- or Alt-click resets the line" + where);
+            d.mouseDoubleClick (st::testing::mouseEvent (d, { x, d.dbToY (0.0f) }, 2, mod));
+            check (st::testing::openField (d) == nullptr, "two quick resets open no field" + where);
+        }
+        setParam (*p, ids::threshold, -7.0f);
+        st::testing::doubleClick (d, { x, d.dbToY (-7.0f) + 3.0f });
+        auto* field = st::testing::openField (d);
+        check (field != nullptr, "double-click opens the field" + where);
+        if (field != nullptr) { field->setText ("12.5", false); field->onReturnKey(); st::pumpMessages (0.02); }
+        isAt (-12.5f, "and the typed value counts" + where);
+    }
+    st::testing::doubleClick (d, { 100.0f, d.dbToY (-12.5f) });
+    check (st::testing::openField (d) == nullptr && ! delta(), "a double-click on Delta types nothing and ends where it began");
+    st::testing::doubleClick (d, { 500.0f, d.dbToY (-12.5f) + 30.0f });
+    check (st::testing::openField (d) == nullptr, "nor does one beside the line");
+   #if JUCE_MAC                                                       // (elsewhere a menu opens at once)
+    for (const float x : { 50.0f, 500.0f, 100.0f, 501.0f })          // the readout, the line, Delta, beside it
+    {
+        auto other = makeProcessor();
+        setParam (*other, ids::threshold, -12.5f);
+        std::unique_ptr<juce::AudioProcessorEditor> window (other->createEditor());
+        auto& display = dynamic_cast<StMasterEditor&> (*window).getDisplay();
+        Host context;
+        window->setHostContext (&context);
+        const auto now = juce::Time::getCurrentTime();
+        const juce::Point<float> at (x, display.dbToY (-12.5f) + (x > 500.0f ? 30.0f : 0.0f));
+        const juce::MouseEvent right (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::rightButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                      &display, &display, now, at, now, 1, false);
+        display.mouseDown (right);
+        display.mouseDrag (right.withNewPosition (at.translated (0.0f, 20.0f)));
+        display.mouseUp (right);
+        const juce::AudioProcessorParameter* expected = x > 500.0f ? nullptr : &other->param (juce::exactlyEqual (x, 100.0f) ? ids::delta : ids::threshold);
+        check (context.asked == expected && std::abs (other->getThresholdDb() + 12.5f) < 0.011f && other->param (ids::delta).getValue() < 0.5f,
+               "a right-click opens the menu of what is there and moves nothing, at " + juce::String (x));
+        window.reset();             // before the message that would open it
+        st::pumpMessages (0.02);
+    }
+   #endif
+    setParam (*p, ids::threshold, -14.0f);
+
     // the history: what is only listened to is no step, a click is one of its own
     auto settle = [&] { p->apvts.copyState(); p->undoManager.clearUndoHistory(); };
     auto steps = [&] { return p->undoManager.getUndoDescriptions().size(); };
@@ -1021,6 +1075,22 @@ static void testWheelAtRest()
                 turn ({ x, d.dbToY (from) }, 60 * way, mods);
                 is (before, from + 12.0f * size * (float) way, "60 notches " + juce::String (way > 0 ? "up" : "down") + " at " + juce::String (x) + name);
             }
+
+    // the menus that change the latency leave the wheel alone
+    int menus = 0;
+    std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+    {
+        if (auto* menu = dynamic_cast<st::Dropdown*> (&c))
+        {
+            const auto values = all();
+            turn (d.getLocalPoint (menu, menu->getLocalBounds().toFloat().getCentre()), -3);
+            check (all() == values, menu->getParameter().getName (32) + " leaves the wheel alone");
+            ++menus;
+        }
+        for (auto* child : c.getChildren()) visit (*child);
+    };
+    visit (*ed);
+    check (menus == 2, "Oversampling and Lookahead are the menus of the window");
 
     setParam (*p, ids::threshold, -6.0f);
     st::WheelTurn::endAny();

@@ -10,8 +10,9 @@ namespace stmaster
 /** The whole-window display: the input scrolling from right to left on a 0..-48 dB scale, grey from the threshold down
     and a faint outline above it, gain reduction hanging from 0 dB in purple threads with the deepest reduction of each
     stretch labelled, and the threshold: a warm-white line with its readout on the left (drag it, Shift for fine,
-    the wheel, double-click to type, Cmd / Ctrl-click to reset) and the Delta button next to the readout: click to hear
-    only what's removed, or press and hold to hear it until you let go (drag while holding to move the threshold).
+    the wheel, double-click to type, Cmd / Ctrl- or Alt-click to reset, right-click for its menu, all of it anywhere along
+    the line) and the Delta button next to the readout: click to hear only what's removed, or press and hold to hear it
+    until you let go (drag while holding to move the threshold).
 
     Time runs at a fixed speed (pixels per second), so a wider window shows a longer stretch. The background is
     transparent, and the levels reach down under the panels that float over the display. */
@@ -88,6 +89,7 @@ private:
     juce::Rectangle<int> entryBounds() const { return readoutBounds().reduced (8.0f, 2.0f).toNearestInt(); }
     juce::Rectangle<float> deltaBounds() const;
     bool overLine (juce::Point<float>) const;
+    bool overDelta (juce::Point<float> p) const { return deltaBounds().expanded (2.0f).contains (p); }
     bool turnedOrOver (const juce::MouseEvent&);
     void setDelta (bool on);
     void letGoOfDelta (bool on);
@@ -95,7 +97,10 @@ private:
     void setThreshold (float db);
     void endThresholdDrag();
     void setThresholdAsStep (float normalised);
+    void resetThreshold() { setThresholdAsStep (proc.param (ids::threshold).getDefaultValue()); }
     void showEntry();
+    void showThresholdMenu();
+    void showDeltaMenu();
 };
 
 } // namespace stmaster

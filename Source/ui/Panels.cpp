@@ -400,9 +400,11 @@ FooterBar::FooterBar (StMasterProcessor& p)
 {
     oversampling.setFlatStyle (true);
     oversampling.setCaption ("Oversampling");
+    oversampling.setTakesWheel (false);         // both change the latency
     oversampling.setTooltip ("Oversampling: less harsh, grainy edge from heavy clipping, at the cost of CPU and latency. Choose by ear.");
     lookahead.setFlatStyle (true);
     lookahead.setCaption ("Lookahead");
+    lookahead.setTakesWheel (false);
     lookahead.setTooltip ("Lookahead of the limiter: longer = cleaner bass under heavy limiting, with a little less loudness and more latency. "
                           "3 ms keeps notes clean down to about 80 Hz, 5 ms to 50 Hz, 10 ms to 25 Hz. It works best at Balance 50% and below; "
                           "at 100% there is only clipping and it does nothing.");
@@ -453,7 +455,7 @@ void FooterBar::refresh()
         lock.setDimmedText ("Global Lock  ");
         lock.setTooltip (lk ? "Global Lock is on: loading a preset changes only the sound controls (Balance, Smooth, Release, links) and keeps "
                               "the threshold, In, Out, 1:1, oversampling, lookahead, True Peak, DC and dither. Click to switch it off."
-                            : "Global Lock is off: presets load everything. Click to keep your levels and output settings when loading presets.");
+                            : "Global Lock is off: presets load everything but EXT, Delta and Bypass. Click to keep your levels and output settings when loading presets.");
     }
     const bool sc = proc.isSidechainConnected();
     if (sc != lastSc || external.getTooltip().isEmpty())

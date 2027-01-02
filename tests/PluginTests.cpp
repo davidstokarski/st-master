@@ -839,6 +839,118 @@ static void testDisplay()
     q.removeListener (&host);
 }
 
+/** The wheel as it comes from the system, through the window: after every event JUCE reports the resting mouse once more, and the
+    line moves away from under it. All notches still reach the threshold, and a mouse that has gone elsewhere turns nothing. */
+static void testWheelAtRest()
+{
+    std::cout << "The wheel under a resting mouse\n";
+    auto p = makeProcessor();
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    ed->setVisible (true);
+    ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    auto& d = dynamic_cast<StMasterEditor&> (*ed).getDisplay();
+    constexpr auto mouse = juce::MouseInputSource::InputSourceType::mouse;
+    auto turn = [&] (juce::Point<float> at, int notches, int mods = 0)
+    {
+        const juce::ScopedValueSetter<juce::ModifierKeys> keys (juce::ModifierKeys::currentModifiers, juce::ModifierKeys (mods));
+        const auto place = ed->getLocalPoint (&d, at);
+        for (int i = 0; i < std::abs (notches); ++i)
+        {
+            const auto shaken = place.translated ((float) (i % 3) - 1.0f, 0.0f);           // a hand is never quite still
+            ed->getPeer()->handleMouseWheel (mouse, shaken, juce::Time::currentTimeMillis(), { 0.0f, notches > 0 ? 0.25f : -0.25f, false, false, false });
+            st::pumpMessages (0.002);
+            d.tick (1.0 / 60.0);
+        }
+    };
+    auto all = [&p] { std::vector<float> v; for (auto* q : p->getParameters()) v.push_back (q->getValue()); return v; };
+    auto is = [&] (const std::vector<float>& before, float db, const juce::String& what)
+    {
+        int others = 0;
+        for (int i = 0; i < p->getParameters().size(); ++i)
+            others += p->getParameters()[i] != &p->param (ids::threshold) && ! juce::exactlyEqual (p->getParameters()[i]->getValue(), before[(size_t) i]) ? 1 : 0;
+        check (std::abs (p->getThresholdDb() - db) < 0.011f && others == 0, what + ": " + juce::String (p->getThresholdDb(), 2) + " dB, not " + juce::String (db, 2) + ", " + juce::String (others) + " others");
+    };
+    using M = juce::ModifierKeys;
+    for (auto [mods, size, name] : { std::tuple { 0, 1.0f, "" }, { (int) M::shiftModifier, 0.25f, " with Shift" }, { (int) M::commandModifier, 1.0f, " with Cmd" }, { (int) M::altModifier, 1.0f, " with Alt" } })
+        for (float x : { 500.0f, 50.0f })        // the line, the readout
+            for (int way : { 1, -1 })
+            {
+                const float from = way > 0 ? -14.0f : -1.0f;
+                setParam (*p, ids::threshold, from);
+                st::WheelTurn::endAny();
+                const auto before = all();
+                turn ({ x, d.dbToY (from) }, 60 * way, mods);
+                is (before, from + 12.0f * size * (float) way, "60 notches " + juce::String (way > 0 ? "up" : "down") + " at " + juce::String (x) + name);
+            }
+
+    setParam (*p, ids::threshold, -6.0f);
+    st::WheelTurn::endAny();
+    const auto before = all();
+    const juce::Point<float> start (500.0f, d.dbToY (-6.0f));
+    turn (start, -20);
+    is (before, -10.0f, "20 notches down");
+    for (int i = 1; i <= 12; ++i) ed->getPeer()->handleMouseEvent (mouse, ed->getLocalPoint (&d, start.translated (0.0f, (float) -i)), {}, 0.0f, 0.0f, juce::Time::currentTimeMillis());
+    turn (start.translated (0.0f, -12.0f), 3);
+    is (before, -10.0f, "the mouse has left: nothing turns");
+    const auto line = start.withY (d.dbToY (-10.0f));
+    for (float y = start.y - 12.0f; y < line.y - 3.0f; y += 1.0f) ed->getPeer()->handleMouseEvent (mouse, ed->getLocalPoint (&d, start.withY (y)), {}, 0.0f, 0.0f, juce::Time::currentTimeMillis());
+    turn (line.translated (0.0f, -3.0f), -1);
+    is (before, -10.2f, "back on the line it turns at once");
+    ed->removeFromDesktop();
+}
+
+/** The field over the readout: what was not typed changes nothing. */
+static void testTypedThreshold()
+{
+    auto p = makeProcessor();
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    auto& d = dynamic_cast<StMasterEditor&> (*ed).getDisplay();
+    auto steps = [&] { return p->undoManager.getUndoDescriptions().size(); };
+    auto& q = p->param (ids::threshold);
+    enum class End { enter, press, escape, focus, wheel };
+    auto type = [&] (const char* text, End end)
+    {
+        setParam (*p, ids::threshold, -6.0f);
+        p->apvts.copyState();
+        p->undoManager.clearUndoHistory();
+        st::testing::doubleClick (d, { 50.0f, d.dbToY (-6.0f) });
+        auto* field = st::testing::openField (d);
+        check (field != nullptr && field->getText() == "-6.00", "the field shows the threshold");
+        if (field == nullptr) return;
+        if (text != nullptr) field->setText (text, false);
+        const juce::Point<float> away (500.0f, 20.0f);
+        if (end == End::enter) field->onReturnKey();
+        else if (end == End::escape) field->onEscapeKey();
+        else if (end == End::focus) field->onFocusLost();
+        else if (end == End::press) { const auto e = st::testing::mouseEvent (d, away); d.mouseDown (e); d.mouseUp (e); }
+        else d.mouseWheelMove (st::testing::mouseEvent (d, { 500.0f, d.dbToY (-6.0f) }), { 0.0f, 0.25f, false, false, false });
+        st::pumpMessages (0.05);
+        check (st::testing::openField (d) == nullptr, "and goes");
+    };
+    auto is = [&] (float db, int count, const juce::String& what)
+    {
+        check (std::abs (p->getThresholdDb() - db) < 0.0011f && steps() == count, what + ": " + juce::String (p->getThresholdDb(), 3) + " dB, " + juce::String (steps()) + " steps");
+    };
+    for (auto end : { End::enter, End::press, End::escape, End::focus })
+    {
+        const auto how = " (" + juce::String ((int) end) + ")";
+        const bool counts = end != End::escape;
+        type (nullptr, end);  is (-6.0f, 0, "only looked at" + how);
+        type ("", end);       is (-6.0f, 0, "emptied" + how);
+        type ("loud", end);   is (-6.0f, 0, "a word" + how);
+        type ("7.5", end);    is (counts ? -7.5f : -6.0f, counts ? 1 : 0, "typed" + how);
+    }
+    type ("7.5", End::wheel);
+    is (-7.3f, 2, "typed, then a notch of the wheel");
+
+    // moved by the host while the field is open: what nobody typed does not take it back
+    st::testing::doubleClick (d, { 50.0f, d.dbToY (p->getThresholdDb()) });
+    q.setValueNotifyingHost (q.convertTo0to1 (-20.0f));
+    d.tick (1.0 / 60.0);
+    if (auto* field = st::testing::openField (d)) field->onReturnKey();
+    check (std::abs (p->getThresholdDb() + 20.0f) < 0.011f, "automation under an open field stays");
+}
+
 /** The levels' picture only computes what it has to: it must look like the plain version, which computes every pixel. */
 static void testPicture()
 {
@@ -1185,6 +1297,8 @@ static int runTests()
     testStress();
     testGestures();
     testDisplay();
+    testWheelAtRest();
+    testTypedThreshold();
     {
         int checks = 0;
         failures += runStateCompat (checks);

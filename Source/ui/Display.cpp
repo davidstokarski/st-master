@@ -265,9 +265,16 @@ void WaveDisplay::paintReadout (juce::Graphics& g) const
 }
 
 //==============================================================================
+/** Whether the wheel is on the line: once it turns it, as long as the pointer rests, although the line moves away from there. */
+bool WaveDisplay::turnedOrOver (const juce::MouseEvent& e)
+{
+    if (! wheelTurn.goesOn (e)) turnsLine = overLine (e.position);
+    return turnsLine;
+}
+
 void WaveDisplay::mouseMove (const juce::MouseEvent& e)
 {
-    const bool line = overLine (e.position);
+    const bool line = turnedOrOver (e);
     const bool ro = readoutBounds().expanded (4.0f).contains (e.position) || deltaBounds().expanded (3.0f).contains (e.position);
     const bool dl = deltaBounds().expanded (2.0f).contains (e.position);
     if (line != hoverLine || ro != hoverReadout || dl != hoverDelta) { hoverLine = line; hoverReadout = ro; hoverDelta = dl; repaint(); }
@@ -312,7 +319,8 @@ void WaveDisplay::endThresholdDrag()
 
 void WaveDisplay::mouseDown (const juce::MouseEvent& e)
 {
-    if (entry != nullptr) { entry.reset(); repaint(); }
+    if (e.getNumberOfClicks() < 3) st::ValueEntry::closeAny();     // what was typed comes before this
+    st::WheelTurn::endAny();
     trail.begin (e);
     if (deltaBounds().expanded (2.0f).contains (e.position))
     {
@@ -327,8 +335,7 @@ void WaveDisplay::mouseDown (const juce::MouseEvent& e)
     if (! overLine (e.position)) return;
     if (e.mods.isAltDown() || e.mods.isCommandDown())
     {
-        auto& p = proc.param (ids::threshold);
-        p.beginChangeGesture(); p.setValueNotifyingHost (p.getDefaultValue()); p.endChangeGesture();
+        setThresholdAsStep (proc.param (ids::threshold).getDefaultValue());
         return;
     }
     beginThresholdDrag();
@@ -338,6 +345,7 @@ void WaveDisplay::mouseDrag (const juce::MouseEvent& e)
 {
     const float way = trail.move (e).y;     // the line stays under the pointer
     if (deltaHeld && ! dragging && std::abs (e.position.y - e.mouseDownPosition.y) > 3.0f) beginThresholdDrag();   // also while holding Delta
+    if (! juce::exactlyEqual (way, 0.0f)) valueEntry = {};       // left open by the third press of a triple click: the drag counts
     if (dragging) setThreshold (dragStartDb - way * dbRange / getPlot().getHeight());
 }
 
@@ -378,40 +386,30 @@ void WaveDisplay::mouseDoubleClick (const juce::MouseEvent& e)
 
 void WaveDisplay::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    // (the line may have moved away from under the pointer since the first notch)
-    if (! dragging && (hoverLine || overLine (e.position))) wheelTurn.turn (proc.param (ids::threshold), &proc.undoManager, e, w);
+    if (! dragging && turnedOrOver (e)) wheelTurn.turn (proc.param (ids::threshold), &proc.undoManager, e, w);
+}
+
+/** A reset or a typed value: one step of the history, if it changes anything. */
+void WaveDisplay::setThresholdAsStep (float normalised)
+{
+    auto& p = proc.param (ids::threshold);
+    if (juce::approximatelyEqual (p.convertTo0to1 (p.convertFrom0to1 (normalised)), p.getValue())) return;
+    beginThresholdDrag();
+    p.setValueNotifyingHost (normalised);
+    endThresholdDrag();
 }
 
 void WaveDisplay::showEntry()
 {
-    entry = std::make_unique<juce::TextEditor>();
-    entry->setJustification (juce::Justification::centred);
-    entry->setFont (st::fonts::semibold (13.55f));
+    entry = &valueEntry.open (*this, entryBounds(), st::params::formatDb (threshold(), 2, false, false), [this] (const juce::String& text)
+    {
+        if (const auto v = st::params::readValue (proc.param (ids::threshold), text)) setThresholdAsStep (*v);
+    });
     for (int id : { juce::TextEditor::backgroundColourId, juce::TextEditor::outlineColourId, juce::TextEditor::focusedOutlineColourId })
         entry->setColour (id, juce::Colours::transparentBlack);   // it types into the readout itself
-    entry->setColour (juce::TextEditor::textColourId, st::Theme::get().text);
     entry->setIndents (0, 0);
-    entry->setText (juce::String (threshold(), 2), false);
-    entry->selectAll();
-    addAndMakeVisible (*entry);
-    entry->setBounds (entryBounds());
-    entry->grabKeyboardFocus();
-    auto commit = [this]
-    {
-        if (entry == nullptr) return;
-        auto& p = proc.param (ids::threshold);
-        const float v = p.convertFrom0to1 (p.getValueForText (entry->getText()));
-        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<WaveDisplay> (this)] { if (safe != nullptr) { safe->entry.reset(); safe->repaint(); } });
-        proc.undoManager.beginNewTransaction();
-        p.beginChangeGesture(); setThreshold (v); p.endChangeGesture();
-        proc.undoManager.setCurrentTransactionName ("Threshold  " + st::params::formatDb (threshold(), 2, true, false));
-    };
-    entry->onReturnKey = commit;
-    entry->onFocusLost = commit;
-    entry->onEscapeKey = [this]
-    {
-        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<WaveDisplay> (this)] { if (safe != nullptr) { safe->entry.reset(); safe->repaint(); } });
-    };
+    entry->applyFontToAllText (st::fonts::semibold (13.55f));
+    entry->applyColourToAllText (st::Theme::get().text);
     repaint();
 }
 

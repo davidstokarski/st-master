@@ -53,14 +53,15 @@ private:
     float plotRight = 800.0f;
     static constexpr float pixelsPerSecond = 190.0f;
 
-    bool hoverLine = false, hoverReadout = false, hoverDelta = false, dragging = false, deltaHeld = false, deltaWasOn = false;
+    bool hoverLine = false, hoverReadout = false, hoverDelta = false, turnsLine = false, dragging = false, deltaHeld = false, deltaWasOn = false;
     float dragStartDb = 0.0f;
     st::PointerTrail trail;
     st::WheelTurn wheelTurn;
     double deltaDownMs = 0.0;
     st::Animated hoverFade, deltaHoverFade, deltaOnFade;
     float shownThreshold = 0.0f;
-    std::unique_ptr<juce::TextEditor> entry;
+    st::ValueEntry valueEntry;
+    juce::Component::SafePointer<juce::TextEditor> entry;       // its field, while it is open
 
     struct Dip { float x, db; };
     std::vector<Dip> dips;                           // the deepest reduction of each stretch on screen
@@ -87,11 +88,13 @@ private:
     juce::Rectangle<int> entryBounds() const { return readoutBounds().reduced (8.0f, 2.0f).toNearestInt(); }
     juce::Rectangle<float> deltaBounds() const;
     bool overLine (juce::Point<float>) const;
+    bool turnedOrOver (const juce::MouseEvent&);
     void setDelta (bool on);
     void letGoOfDelta (bool on);
     void beginThresholdDrag();
     void setThreshold (float db);
     void endThresholdDrag();
+    void setThresholdAsStep (float normalised);
     void showEntry();
 };
 

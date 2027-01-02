@@ -34,6 +34,7 @@ Plugin-specific notes:
   and re-measure (`--render`, below) rather than guessing.
 - UI: `Source/ui/Display.*` (waveform, threshold, Delta), `Source/ui/Meters.*` (IN / GR / OUT + loudness panel),
   `Source/ui/Panels.*` (Threshold dial, Balance and the glass panels, chain, footer, Dither and Loudness Penalty popovers), `Source/PluginEditor.*`.
+  The wheel stays with the threshold line while the pointer rests, although the line moves away (`WaveDisplay::turnedOrOver`).
 - Verify: `StMasterPluginTests` (ceiling at every balance / smooth / oversampling, true peak, latency per oversampling
   and lookahead, bypass / Delta nulls, 1:1, balance shape, links, dither, loudness against EBU cases, stress, state, Global Lock, CPU),
   `StMasterPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stms StAu`.

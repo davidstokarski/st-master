@@ -34,7 +34,12 @@ WaveDisplay::WaveDisplay (StMasterProcessor& p) : proc (p), reader (p.getEngine(
     deltaOnFade.snap (deltaOn() ? 1.0f : 0.0f);
 }
 
-WaveDisplay::~WaveDisplay() = default;
+WaveDisplay::~WaveDisplay()
+{
+    // the window can close with the mouse button down
+    letGoOfDelta (deltaWasOn);
+    endThresholdDrag();
+}
 
 float WaveDisplay::threshold() const { return raw (proc, ids::threshold); }
 bool WaveDisplay::deltaOn() const { return raw (proc, ids::delta) > 0.5f; }
@@ -300,6 +305,7 @@ void WaveDisplay::endThresholdDrag()
     if (! dragging) return;
     dragging = false;
     proc.param (ids::threshold).endChangeGesture();
+    st::StateUndoManager::takeValuesOf (&proc.undoManager);          // what comes next is another step
     proc.undoManager.setCurrentTransactionName ("Threshold  " + st::params::formatDb (threshold(), 2, true, false));
     repaint();
 }
@@ -314,11 +320,8 @@ void WaveDisplay::mouseDown (const juce::MouseEvent& e)
         deltaWasOn = raw (proc, ids::delta) > 0.5f;
         deltaHeld = true;
         deltaDownMs = juce::Time::getMillisecondCounterHiRes();
-        if (! deltaWasOn)
-        {
-            auto& p = proc.param (ids::delta);
-            p.beginChangeGesture(); p.setValueNotifyingHost (1.0f); p.endChangeGesture();
-        }
+        proc.undoManager.beginNewTransaction();
+        setDelta (true);
         return;
     }
     if (! overLine (e.position)) return;
@@ -342,18 +345,30 @@ void WaveDisplay::mouseUp (const juce::MouseEvent&)
 {
     if (deltaHeld)
     {
-        deltaHeld = false;
         const bool longPress = juce::Time::getMillisecondCounterHiRes() - deltaDownMs > 350.0 || dragging;
         // a click toggles (it was switched on at the press); a long press only lasts while held
-        const bool keepOn = ! deltaWasOn && ! longPress;
-        auto& p = proc.param (ids::delta);
-        p.beginChangeGesture(); p.setValueNotifyingHost (keepOn ? 1.0f : 0.0f); p.endChangeGesture();
-        proc.undoManager.setCurrentTransactionName (keepOn ? "Delta  On" : "Delta  Off");
-        endThresholdDrag();
+        letGoOfDelta (! deltaWasOn && ! longPress);
         repaint();
-        return;
     }
     endThresholdDrag();
+}
+
+void WaveDisplay::setDelta (bool on)
+{
+    auto& p = proc.param (ids::delta);
+    if (on == deltaOn()) return;
+    p.beginChangeGesture(); p.setValueNotifyingHost (on ? 1.0f : 0.0f); p.endChangeGesture();
+    st::StateUndoManager::writePastOf (&proc.undoManager, p);
+}
+
+/** Ends a press on Delta. Only what it has changed for good is a step of the history. */
+void WaveDisplay::letGoOfDelta (bool on)
+{
+    if (! std::exchange (deltaHeld, false)) return;
+    setDelta (on);
+    if (on == deltaWasOn) return;
+    st::StateUndoManager::writePastOf (&proc.undoManager, proc.param (ids::delta), deltaWasOn ? 1.0f : 0.0f);
+    proc.undoManager.setCurrentTransactionName (on ? "Delta  On" : "Delta  Off");
 }
 
 void WaveDisplay::mouseDoubleClick (const juce::MouseEvent& e)

@@ -795,6 +795,48 @@ static void testDisplay()
         d.mouseUp (event (at.translated (0.0f, pxPerDb), at));
         check (! delta(), "letting go ends it");
     }
+
+    // the history: what is only listened to is no step, a click is one of its own
+    auto settle = [&] { p->apvts.copyState(); p->undoManager.clearUndoHistory(); };
+    auto steps = [&] { return p->undoManager.getUndoDescriptions().size(); };
+    auto press = [&] (juce::Point<float> at, float by, double held)
+    {
+        d.mouseDown (event (at, at));
+        if (held > 0.0) st::pumpMessages (held);
+        if (by > 0.0f) d.mouseDrag (event (at.translated (0.0f, by), at));
+        d.mouseUp (event (at.translated (0.0f, by), at));
+    };
+    auto onDelta = [&] { return juce::Point<float> (100.0f, d.dbToY (p->getThresholdDb())); };
+    settle();
+    press (onDelta(), 0.0f, 0.5);
+    st::pumpMessages (0.3);
+    check (! delta() && steps() == 0, "Delta that was held is no step back");
+    const float start = p->getThresholdDb();
+    press ({ 500.0f, d.dbToY (start) }, pxPerDb, 0.0);
+    press (onDelta(), 0.0f, 0.0);
+    check (delta() && steps() == 2, "a click on it after a drag is the second step: " + juce::String (steps()));
+    p->undoLastStep();
+    check (! delta(), "undo switches it off");
+    isAt (start - 1.0f, "and leaves the threshold");
+    p->undoLastStep();
+    isAt (start, "which the next one takes back");
+
+    // the window closes in the middle of it
+    struct Gestures : juce::AudioProcessorParameter::Listener
+    {
+        void parameterValueChanged (int, float) override {}
+        void parameterGestureChanged (int, bool starts) override { open += starts ? 1 : -1; }
+        int open = 0;
+    } host;
+    auto& q = p->param (ids::threshold);
+    q.addListener (&host);
+    const auto at = onDelta();
+    d.mouseDown (event (at, at));
+    d.mouseDrag (event (at.translated (0.0f, pxPerDb), at));
+    const bool was = delta() && host.open == 1;
+    ed.reset();
+    check (was && ! delta() && host.open == 0, "the window closes while Delta is held and dragged: it is off again, and the host hears the end of the drag");
+    q.removeListener (&host);
 }
 
 /** The levels' picture only computes what it has to: it must look like the plain version, which computes every pixel. */

@@ -87,6 +87,8 @@ private:
     juce::Rectangle<int> entryBounds() const { return readoutBounds().reduced (8.0f, 2.0f).toNearestInt(); }
     juce::Rectangle<float> deltaBounds() const;
     bool overLine (juce::Point<float>) const;
+    void setDelta (bool on);
+    void letGoOfDelta (bool on);
     void beginThresholdDrag();
     void setThreshold (float db);
     void endThresholdDrag();

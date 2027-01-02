@@ -8,6 +8,7 @@
 #include <st_shell/testing/st_gestures.h>
 #include <st_shell/testing/st_pictures.h>
 #include <st_shell/testing/st_load.h>
+#include <st_shell/testing/st_window.h>
 #include "PlainWaveRaster.h"
 
 using namespace stmaster;
@@ -378,7 +379,8 @@ static void testDelta()
         auto p = make (0, 0, -9.0f, false, 0.0f, true);
         p->outputMeter.read();
         const auto out = run (*p, in);
-        const float shown = juce::Decibels::gainToDecibels (juce::jmax (p->outputMeter.read().peak[0], p->outputMeter.read().peak[1]));
+        const auto peak = p->outputMeter.read().peak;       // once: reading starts it anew
+        const float shown = juce::Decibels::gainToDecibels (juce::jmax (peak[0], peak[1]));
         check (std::abs (shown - peakDb (out)) < 0.01f && shown < peakDb (in), "the OUT meter shows Delta's peak: " + juce::String (shown, 2) + " dB, in " + juce::String (peakDb (in), 2));
     }
 
@@ -1033,14 +1035,16 @@ static void testDisplay()
 }
 
 /** The wheel as it comes from the system, through the window: after every event JUCE reports the resting mouse once more, and the
-    line moves away from under it. All notches still reach the threshold, and a mouse that has gone elsewhere turns nothing. */
+    line moves away from under it. All notches still reach the threshold, and a mouse that has gone elsewhere turns nothing. The
+    window is on no screen: Windows reports the real pointer to one that opens under it, and the wheel would be let go. */
 static void testWheelAtRest()
 {
     std::cout << "The wheel under a resting mouse\n";
     auto p = makeProcessor();
+    st::testing::Window window;
     std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-    ed->setVisible (true);
-    ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    window.setSize (ed->getWidth(), ed->getHeight());
+    window.addAndMakeVisible (*ed);
     auto& d = dynamic_cast<StMasterEditor&> (*ed).getDisplay();
     constexpr auto mouse = juce::MouseInputSource::InputSourceType::mouse;
     auto turn = [&] (juce::Point<float> at, int notches, int mods = 0)
@@ -1105,7 +1109,6 @@ static void testWheelAtRest()
     for (float y = start.y - 12.0f; y < line.y - 3.0f; y += 1.0f) ed->getPeer()->handleMouseEvent (mouse, ed->getLocalPoint (&d, start.withY (y)), {}, 0.0f, 0.0f, juce::Time::currentTimeMillis());
     turn (line.translated (0.0f, -3.0f), -1);
     is (before, -10.2f, "back on the line it turns at once");
-    ed->removeFromDesktop();
 }
 
 /** The field over the readout: what was not typed changes nothing. */
